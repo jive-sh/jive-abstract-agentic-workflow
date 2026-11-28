@@ -1,0 +1,237 @@
+import { describe, expect, test } from "bun:test";
+import { Effect, Option, Result, Schema } from "effect";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { readWorkflowDiagram } from "../bpmn/read-workflow-diagram";
+import { decodeExportedValue, type PackageDefinitions } from "../definitions/definitions";
+import { formatDiagnostic } from "../diagnostic";
+import * as fixtureDecompileGame from "../fixtures/decomp-workflows/src/decompile-game";
+import * as fixtureFullByteCheck from "../fixtures/decomp-workflows/src/full-byte-check";
+import * as fixtureIndex from "../fixtures/decomp-workflows/src/index";
+import * as fixtureMatchAFunction from "../fixtures/decomp-workflows/src/match-a-function";
+import { validateWorkflowDiagram } from "./validate-workflow-diagram";
+
+const exportsOf = (namespace: object) =>
+  new Map(Object.entries(namespace).map(([name, value]) => [name, decodeExportedValue(value)]));
+
+const definitions: PackageDefinitions = {
+  indexModulePath: "./src/index.ts",
+  indexExports: exportsOf(fixtureIndex),
+  workflowModules: new Map([
+    ["./src/match-a-function.ts", { _tag: "Loaded", exports: exportsOf(fixtureMatchAFunction) }],
+    ["./src/decompile-game.ts", { _tag: "Loaded", exports: exportsOf(fixtureDecompileGame) }],
+    ["./src/full-byte-check.ts", { _tag: "Loaded", exports: exportsOf(fixtureFullByteCheck) }],
+    [
+      "./src/no-defaults.ts",
+      {
+        _tag: "Loaded",
+        exports: exportsOf({
+          fullByteCheckEveryDay: { task: { fields: Schema.Struct({ checkedBytes: Schema.Number }), files: [] }, endStates: ["checked"], budgets: { agents: 0, cpu: 1 } },
+        }),
+      },
+    ],
+  ]),
+  diagramWorkflows: new Map([["matchAFunction", { endStates: fixtureMatchAFunction.matchAFunction.endStates }]]),
+};
+
+const WORKFLOWS = join(import.meta.dir, "../fixtures/decomp-workflows/workflows");
+/** The sample diagrams from bpmn-try, with jive:schema naming the exported task schema. */
+const MATCH_A_FUNCTION = readFileSync(join(WORKFLOWS, "match-a-function.bpmn"), "utf8");
+const DECOMPILE_GAME = readFileSync(join(WORKFLOWS, "decompile-game.bpmn"), "utf8");
+const FULL_BYTE_CHECK = readFileSync(join(WORKFLOWS, "full-byte-check.bpmn"), "utf8");
+
+/** The source with one literal replaced, failing the test when the literal isn't there exactly once. */
+const edited = (input: { readonly source: string; readonly from: string; readonly to: string }): string => {
+  expect(input.source.split(input.from).length).toBe(2);
+  return input.source.replace(input.from, input.to);
+};
+const matchAFunctionWith = (from: string, to: string) => edited({ source: MATCH_A_FUNCTION, from, to });
+const decompileGameWith = (from: string, to: string) => edited({ source: DECOMPILE_GAME, from, to });
+const fullByteCheckWith = (from: string, to: string) => edited({ source: FULL_BYTE_CHECK, from, to });
+
+const validate = async (source: string) => {
+  const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
+  const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+  return [...read.diagnostics, ...(Result.isFailure(validated) ? validated.failure : [])];
+};
+
+/** Each problem as `<element id>: <message>`. */
+const problemsOf = async (source: string) => (await validate(source)).map((diagnostic) => `${diagnostic.element}: ${diagnostic.message}`);
+
+describe("validateWorkflowDiagram", () => {
+  test("accepts the Match a function and Decompile game samples", async () => {
+    expect(await problemsOf(MATCH_A_FUNCTION)).toEqual([]);
+    expect(await problemsOf(DECOMPILE_GAME)).toEqual([]);
+    expect(await problemsOf(FULL_BYTE_CHECK)).toEqual([]);
+  });
+
+  test("names the file, the line and the element of each problem", async () => {
+    const line = MATCH_A_FUNCTION.split("\n").findIndex((text) => text.includes('<bpmn:callActivity id="build"')) + 1;
+    expect((await validate(matchAFunctionWith('jive:export="build"', 'jive:export="biuld"'))).map(formatDiagnostic)).toEqual([
+      `match-a-function.bpmn:${line} (build): ./src/index.ts exports nothing named biuld, and no diagram in this package defines a workflow by that name`,
+    ]);
+  });
+
+  test("fails on an export that isn't a step or workflow", async () => {
+    expect(await problemsOf(decompileGameWith('jive:export="link"', 'jive:export="notAStep"'))).toEqual([
+      "link: export notAStep isn't a step or workflow definition: Expected object",
+    ]);
+  });
+
+  test("fails on a step bound with a kind other than its export's", async () => {
+    expect(await problemsOf(decompileGameWith('jive:export="link"', 'jive:export="learnFromBlocked"'))).toEqual([
+      "link: this step is bound as code, but the export learnFromBlocked is an agent step",
+    ]);
+  });
+
+  test("fails on a step drawn as another BPMN element than its kind's", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:kind="workflow" jive:export="decompile"', 'jive:kind="code" jive:export="decompile"'))).toEqual([
+      'decompile: a jive:kind="code" step is drawn as bpmn:ServiceTask; this one is bpmn:CallActivity',
+    ]);
+  });
+
+  test("fails on a decision flow named by an end state the step doesn't declare", async () => {
+    expect(await problemsOf(matchAFunctionWith('name="found something new"', 'name="found something newer"'))).toEqual([
+      'foundSomethingNew: step learnFromBlocked has no end state "found something newer"; it declares "nothing new", "found something new"',
+      'learnEnded: end state "found something new" of step learnFromBlocked has nowhere to go: no flow out of this decision is named "found something new"',
+    ]);
+  });
+
+  test("fails on a step end state no flow out of its decision takes", async () => {
+    const withoutNothingNew = [
+      '      <bpmn:outgoing>nothingNew</bpmn:outgoing>\n',
+      '      <bpmn:incoming>nothingNew</bpmn:incoming>\n',
+      '    <bpmn:sequenceFlow id="nothingNew" name="nothing new" sourceRef="learnEnded" targetRef="endNoProgress" />\n',
+    ].reduce((source, line) => edited({ source, from: line, to: "" }), MATCH_A_FUNCTION);
+    expect(await problemsOf(withoutNothingNew)).toEqual([
+      'learnEnded: end state "nothing new" of step learnFromBlocked has nowhere to go: no flow out of this decision is named "nothing new"',
+    ]);
+  });
+
+  test("fails on a step with several end states and no decision after it", async () => {
+    expect(await problemsOf(matchAFunctionWith(' jive:ends="decompile"', ""))).toEqual([
+      "decompileEnded: this gateway has no jive:ends, so it only joins flows and has one flow out; a decision names the step whose end states it branches on in jive:ends",
+      'decompile: end states "matched", "no progress" of step decompile have nowhere to go: a step with more than one end state leads into an exclusive gateway with jive:ends="decompile", with a flow named by each',
+    ]);
+  });
+
+  test("fails on a step with no flow out", async () => {
+    const withoutToBehaves = [
+      '      <bpmn:outgoing>toBehaves</bpmn:outgoing>\n',
+      '      <bpmn:incoming>toBehaves</bpmn:incoming>\n',
+      '    <bpmn:sequenceFlow id="toBehaves" sourceRef="behave" targetRef="endBehaves" />\n',
+    ].reduce((source, line) => edited({ source, from: line, to: "" }), MATCH_A_FUNCTION);
+    expect(await problemsOf(withoutToBehaves)).toEqual([
+      'behave: end states "behaves" of step behave have nowhere to go: no flow leaves the step',
+    ]);
+  });
+
+  test("fails on an unknown event", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:kind="task"', 'jive:kind="arrival"'))).toEqual([
+      'functionArrives: jive:kind="arrival" isn\'t an event: a start event\'s jive:kind is "task", "change", "timer" or "request"',
+    ]);
+  });
+
+  test("fails on an event drawn as another BPMN start event than its kind's", async () => {
+    expect(await problemsOf(decompileGameWith('name="built functions changed" jive:kind="change"', 'name="built functions changed" jive:kind="timer"'))).toEqual([
+      'builtFunctionsChanged: a jive:kind="timer" start event is a timer start event; this one is a conditional start event',
+    ]);
+  });
+
+  test("fails on a task event naming a task schema that isn't exported", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:schema="functionTask"', 'jive:schema="funcTask"'))).toEqual([
+      "functionArrives: ./src/index.ts exports no task schema named funcTask",
+    ]);
+  });
+
+  test("fails on a task event naming another workflow's task schema", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:schema="functionTask"', 'jive:schema="programTask"'))).toEqual([
+      "functionArrives: programTask isn't the task schema of this workflow, whose settings name another",
+    ]);
+  });
+
+  test("fails on a change event for an unknown field", async () => {
+    expect(await problemsOf(decompileGameWith('jive:field="builtFunctions"', 'jive:field="bilt"'))).toEqual([
+      'builtFunctionsChanged: the workflow\'s task has no field "bilt"; its fields are "functions", "builtFunctions", "matchedFunctions", "name"',
+    ]);
+  });
+
+  test("a change event that resumes an end state carries it into the graph", async () => {
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "decompile-game.bpmn", source: decompileGameWith('jive:field="builtFunctions"', 'jive:field="builtFunctions" jive:resumes="banked"') }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    const events = Result.isSuccess(validated) ? validated.success.events : [];
+    expect(events.find((event) => event.id === "change.builtFunctions")).toMatchObject({ kind: "change", resumes: Option.some("banked") });
+  });
+
+  test("fails on a change event resuming an end state the workflow doesn't declare", async () => {
+    expect(await problemsOf(decompileGameWith('jive:field="builtFunctions"', 'jive:field="builtFunctions" jive:resumes="bank"'))).toEqual([
+      'builtFunctionsChanged: jive:resumes names the end state "bank", which the workflow doesn\'t declare; it declares "every function behaves", "runs in the browser", "proven", "banked"',
+    ]);
+  });
+
+  test("fails on jive:resumes on a start event that isn't a change event", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:schema="functionTask"', 'jive:schema="functionTask" jive:resumes="behaves"'))).toEqual([
+      'functionArrives: jive:resumes moves a task\'s waiting flows back when a field changes, so only a jive:kind="change" start event has it; this one is jive:kind="task"',
+    ]);
+  });
+
+  test("fails on jive:each over an unknown field", async () => {
+    expect(await problemsOf(decompileGameWith('jive:each="functions"', 'jive:each="funtions"'))).toEqual([
+      'matchAFunction: the workflow\'s task has no field "funtions"; its fields are "functions", "builtFunctions", "matchedFunctions", "name"',
+    ]);
+  });
+
+  test("fails on jive:each over a field that isn't a list", async () => {
+    expect(await problemsOf(decompileGameWith('jive:each="functions"', 'jive:each="name"'))).toEqual([
+      "matchAFunction: the task field \"name\" isn't a list, so jive:each can't make one task per entry",
+    ]);
+  });
+
+  test("fails on jive:each on a call activity that isn't parallel multi-instance", async () => {
+    expect(await problemsOf(decompileGameWith('      <bpmn:multiInstanceLoopCharacteristics isSequential="false" />\n', ""))).toEqual([
+      "matchAFunction: jive:each makes one task per list entry, so the call activity is drawn as parallel multi-instance",
+    ]);
+  });
+
+  test("fails on a timer-started workflow whose task has a field without a default", async () => {
+    expect(await problemsOf(fullByteCheckWith('jive:module="./src/full-byte-check.ts"', 'jive:module="./src/no-defaults.ts"'))).toEqual([
+      "everyDay: a timer creates its task from the task schema's defaults, so every field needs one; decoding {} fails: Missing key\n  at [\"checkedBytes\"]",
+    ]);
+  });
+
+  test("fails on a timer start event without a repeating timeCycle", async () => {
+    expect(await problemsOf(fullByteCheckWith(">R/P1D<", ">P1D<"))).toEqual([
+      'everyDay: a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M or R/P1W; this one has "P1D"',
+    ]);
+  });
+
+  test("fails on an end event naming an end state the workflow doesn't declare", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:end="behaves"', 'jive:end="behaved"'))).toEqual([
+      'endBehaves: the workflow has no end state "behaved"; it declares "behaves", "no progress"',
+    ]);
+  });
+
+  test("fails on a jive attribute the extension doesn't define", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:end="behaves"', 'jive:end="behaves" jive:color="green"'))).toEqual([
+      "endBehaves: unknown attribute <jive:color>",
+    ]);
+  });
+
+  test("fails on a BPMN element a workflow can't run yet, naming it", async () => {
+    expect(await problemsOf(matchAFunctionWith("  </bpmn:process>", '    <bpmn:parallelGateway id="fork" />\n  </bpmn:process>'))).toEqual([
+      "fork: bpmn:ParallelGateway isn't supported in a workflow yet: a workflow is start events, tasks, call activities, exclusive gateways and end events",
+    ]);
+  });
+
+  test("fails on a process that doesn't name its workflow's settings", async () => {
+    expect(await problemsOf(matchAFunctionWith(' jive:export="matchAFunction" jive:module="./src/match-a-function.ts"', ""))).toEqual([
+      "matchAFunction: the process names its workflow's settings with jive:export and the module exporting them with jive:module",
+    ]);
+  });
+
+  test("fails on a file that isn't BPMN XML", async () => {
+    expect(await problemsOf("<bpmn:definitions")).toEqual([
+      "bpmn:definitions: the file isn't BPMN 2.0 XML: unparsable content <bpmn:definitions detected",
+    ]);
+  });
+});

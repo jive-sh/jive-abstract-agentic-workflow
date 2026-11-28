@@ -1,0 +1,67 @@
+{
+  "$schema": "./package.schema.json",
+  "license": "MIT",
+  "name": "jive-abstract-agentic-workflow",
+  "description": "The Jive abstract that agentic workflow packages extend: it reads a workflow's BPMN 2.0 diagram, validates it against the Effect steps the package exports, and compiles both into the workflow the Convex component runs.",
+  "version": "0.1.0",
+  "type": "module",
+  "peerDependencies": {
+    "effect": "^4.1.7",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "^4.1.7",
+    "bpmn-moddle": "10.3.1",
+    "jive-abstract-abstraction": "0.1.0",
+    "jive-abstract-library": "0.15.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "effect": "^4.1.7",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "jive:cicd:get-config": "jive-abstraction cicd get-config",
+    "jive:cicd:build": "jive-abstraction cicd build",
+    "jive:cicd:audit": "tsc --noEmit -p tsconfig.json && bun test src",
+    "jive:cicd:deploy:plan": "jive-abstraction cicd deploy-plan",
+    "jive:cicd:upload-artifacts": "jive-abstraction cicd upload-artifacts",
+    "jive:cicd:deploy": "jive-abstraction cicd deploy",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test src"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "jive": {
+    "cicd": {
+      "deploy": {
+        "verb": "Publish Tag",
+        "branches": {
+          "main": [
+            "latest"
+          ]
+        },
+        "previews": false,
+        "sequentially": true
+      },
+      "runsOnPullRequests": true,
+      "runsOn": "ubuntu-latest",
+      "requiredSecrets": [
+        "NPM_TOKEN"
+      ]
+    },
+    "library": {
+      "daemons": [],
+      "provisionWithJive": null
+    },
+    "abstract": {
+      "replacements": {
+        "jive-agentic-sample-workflow": "packageName",
+        "sample-workflow": "workflowFileName",
+        "sampleWorkflow": "workflowName"
+      }
+    }
+  }
+}

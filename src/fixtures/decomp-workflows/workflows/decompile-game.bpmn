@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Decompile game (DESIGN.md), as BPMN 2.0. No positions: bpmn-auto-layout adds them.
+     jive:kind and jive:export bind each element to the Effect value exported from the workflow package. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:jive="https://jive.sh/schema/workflow/1"
+                  id="decompileGameDefinitions" targetNamespace="https://jive.sh/workflows">
+  <bpmn:message id="programTask" name="program" />
+  <bpmn:signal id="bankRequest" name="request" />
+  <bpmn:process id="decompileGame" name="Decompile game" isExecutable="true" jive:export="decompileGame" jive:module="./src/decompile-game.ts">
+
+    <bpmn:startEvent id="programArrives" name="a program arrives" jive:kind="task" jive:schema="programTask">
+      <bpmn:outgoing>toFindFunctions</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="programTask" />
+    </bpmn:startEvent>
+    <bpmn:callActivity id="findFunctions" name="Find functions" calledElement="findFunctions" jive:kind="workflow" jive:export="findFunctions">
+      <bpmn:incoming>toFindFunctions</bpmn:incoming>
+      <bpmn:outgoing>toMatchAFunction</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:callActivity id="matchAFunction" name="Match a function" calledElement="matchAFunction" jive:kind="workflow" jive:export="matchAFunction" jive:each="functions">
+      <bpmn:incoming>toMatchAFunction</bpmn:incoming>
+      <bpmn:outgoing>toEveryFunctionBehaves</bpmn:outgoing>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false" />
+    </bpmn:callActivity>
+    <bpmn:endEvent id="endEveryFunctionBehaves" name="every function behaves" jive:end="every function behaves">
+      <bpmn:incoming>toEveryFunctionBehaves</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="toFindFunctions" sourceRef="programArrives" targetRef="findFunctions" />
+    <bpmn:sequenceFlow id="toMatchAFunction" sourceRef="findFunctions" targetRef="matchAFunction" />
+    <bpmn:sequenceFlow id="toEveryFunctionBehaves" sourceRef="matchAFunction" targetRef="endEveryFunctionBehaves" />
+
+    <bpmn:startEvent id="builtFunctionsChanged" name="built functions changed" jive:kind="change" jive:field="builtFunctions">
+      <bpmn:outgoing>toLink</bpmn:outgoing>
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">builtFunctions changed</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="link" name="Link" jive:kind="code" jive:export="link">
+      <bpmn:incoming>toLink</bpmn:incoming>
+      <bpmn:outgoing>toSupplyWindowsCalls</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:task id="supplyWindowsCalls" name="Supply Windows calls" jive:kind="agent" jive:export="supplyWindowsCalls">
+      <bpmn:incoming>toSupplyWindowsCalls</bpmn:incoming>
+      <bpmn:outgoing>toRunInTheBrowser</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:task id="runInTheBrowser" name="Run in the browser" jive:kind="agent" jive:export="runInTheBrowser">
+      <bpmn:incoming>toRunInTheBrowser</bpmn:incoming>
+      <bpmn:outgoing>toRunsInTheBrowser</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:endEvent id="endRunsInTheBrowser" name="runs in the browser" jive:end="runs in the browser">
+      <bpmn:incoming>toRunsInTheBrowser</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="toLink" sourceRef="builtFunctionsChanged" targetRef="link" />
+    <bpmn:sequenceFlow id="toSupplyWindowsCalls" sourceRef="link" targetRef="supplyWindowsCalls" />
+    <bpmn:sequenceFlow id="toRunInTheBrowser" sourceRef="supplyWindowsCalls" targetRef="runInTheBrowser" />
+    <bpmn:sequenceFlow id="toRunsInTheBrowser" sourceRef="runInTheBrowser" targetRef="endRunsInTheBrowser" />
+
+    <bpmn:startEvent id="matchedFunctionsChanged" name="matched functions changed" jive:kind="change" jive:field="matchedFunctions">
+      <bpmn:outgoing>toByteCoverage</bpmn:outgoing>
+      <bpmn:conditionalEventDefinition>
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">matchedFunctions changed</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="byteCoverage" name="Byte coverage" jive:kind="code" jive:export="byteCoverage">
+      <bpmn:incoming>toByteCoverage</bpmn:incoming>
+      <bpmn:outgoing>toCompositionProof</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="compositionProof" name="Composition proof" jive:kind="code" jive:export="compositionProof">
+      <bpmn:incoming>toCompositionProof</bpmn:incoming>
+      <bpmn:outgoing>toProven</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="endProven" name="proven" jive:end="proven">
+      <bpmn:incoming>toProven</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="toByteCoverage" sourceRef="matchedFunctionsChanged" targetRef="byteCoverage" />
+    <bpmn:sequenceFlow id="toCompositionProof" sourceRef="byteCoverage" targetRef="compositionProof" />
+    <bpmn:sequenceFlow id="toProven" sourceRef="compositionProof" targetRef="endProven" />
+
+    <bpmn:startEvent id="onRequest" name="on request" jive:kind="request">
+      <bpmn:outgoing>toBankClosestTrials</bpmn:outgoing>
+      <bpmn:signalEventDefinition signalRef="bankRequest" />
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="bankClosestTrials" name="Bank closest trials" jive:kind="code" jive:export="bankClosestTrials">
+      <bpmn:incoming>toBankClosestTrials</bpmn:incoming>
+      <bpmn:outgoing>toBanked</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="endBanked" name="banked" jive:end="banked">
+      <bpmn:incoming>toBanked</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="toBankClosestTrials" sourceRef="onRequest" targetRef="bankClosestTrials" />
+    <bpmn:sequenceFlow id="toBanked" sourceRef="bankClosestTrials" targetRef="endBanked" />
+  </bpmn:process>
+</bpmn:definitions>

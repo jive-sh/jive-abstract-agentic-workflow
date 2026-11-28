@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The sample workflow: a task arrives, the Greet step runs, and the task ends greeted.
+     jive:kind and jive:export bind each element to the value src/index.ts exports. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:jive="https://jive.sh/schema/workflow/1"
+                  id="sampleWorkflowDefinitions" targetNamespace="https://jive.sh/workflows">
+  <bpmn:message id="sampleTaskMessage" name="sample task" />
+  <bpmn:process id="sampleWorkflow" name="Sample workflow" isExecutable="true" jive:export="sampleWorkflow" jive:module="./src/sample-workflow.ts">
+    <bpmn:startEvent id="taskArrives" name="a task arrives" jive:kind="task" jive:schema="sampleTask">
+      <bpmn:outgoing>toGreet</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="sampleTaskMessage" />
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="greet" name="Greet" jive:kind="code" jive:export="greet">
+      <bpmn:incoming>toGreet</bpmn:incoming>
+      <bpmn:outgoing>toGreeted</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="endGreeted" name="greeted" jive:end="greeted">
+      <bpmn:incoming>toGreeted</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="toGreet" sourceRef="taskArrives" targetRef="greet" />
+    <bpmn:sequenceFlow id="toGreeted" sourceRef="greet" targetRef="endGreeted" />
+  </bpmn:process>
+</bpmn:definitions>

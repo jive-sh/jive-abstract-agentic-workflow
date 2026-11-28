@@ -1,2 +1,104 @@
 # jive-abstract-agentic-workflow
-Jive abstract for agentic workflow packages: validates an extended PlantUML activity diagram against a package's Effect steps and compiles both into a Convex workflow.
+
+The Jive abstract that agentic workflow packages extend (`jive create agentic workflow`). A workflow package writes its
+steps as Effect code and draws each workflow as a BPMN 2.0 diagram whose elements bind to that code. This library reads
+the diagram, validates it against what the package exports, and compiles both into a call of
+`@jive-sh/workflow-platform`'s `Workflow.make`, whose result carries the graph the platform's Convex component runs and
+the steps its workers run.
+
+A workflow package's deploy only publishes it as a library. A workforce (`jive-abstract-agentic-workforce`), itself a
+Convex component, installs the platform's component once per workflow it runs and registers each workflow's
+definition, which it imports from `<package>/workflows`. An organization (`jive-abstract-organization`) is the Convex
+app that installs workforces. It also provides the implementations of the standard interfaces steps use, such as
+saving files and running agents. So nothing a workflow package writes or this compiler generates names an
+implementation: a workflow's settings are only `{ task, endStates, budgets }`.
+
+Status: a working draft. The reader, the validator and the compiler work and are tested, and the generated code
+typechecks against `@jive-sh/workflow-platform`'s next major version, which isn't published yet. The hooks below are
+written but haven't run in a pipeline, because no workflow package uses them yet.
+
+## A workflow package
+
+```
+workflows/match-a-function.bpmn      the diagram: the workflow's contract
+src/match-a-function.ts              exports matchAFunction: { task, endStates, budgets }
+src/index.ts                         exports the steps, task schemas and other packages' workflows the diagrams bind to
+src/generated/matchAFunction.ts      written by the compiler: Workflow.make({ name, ...settings, events, steps, lines })
+src/generated/workflows.ts           written by the compiler: every workflow of the package, sub-workflows first
+```
+
+Its six `jive:cicd:*` scripts run this package's CLI, `jive-agentic-workflow cicd <hook>`. Each hook is
+jive-abstract-library's, and the build adds two steps around it: compiling `workflows/*.bpmn` into `src/generated/`
+first, and then exporting `src/generated/workflows.ts` from the built package as `<package>/workflows`.
+`jive-agentic-workflow compile` runs the first step alone. `jive create agentic workflow` renders the sample package at
+`src/template/` and asks for three names: `packageName` (`jive-agentic-<workflow>`), `workflowFileName` (the diagram's
+and settings module's file name, `match-a-function`) and `workflowName` (the export, `matchAFunction`).
+
+## The diagram
+
+A workflow is a BPMN 2.0 XML file with one `bpmn:process`, drawn and edited in a BPMN editor such as bpmn-js. It is
+read with bpmn-moddle, which has the `jive` extension (`xmlns:jive="https://jive.sh/schema/workflow/1"`) registered,
+so every `jive:` attribute is a typed property and any other `jive:` attribute is an error. Every element binds to
+code by an exported name in a `jive:` attribute, never by its name or label:
+
+| What | BPMN element | `jive` attributes |
+| --- | --- | --- |
+| The workflow | `bpmn:process` | `jive:export`, `jive:module`: the settings `{ task, endStates, budgets }` that module exports (a path from the package root). The workflow's name is `jive:export`. |
+| A task arrives | message start event | `jive:kind="task"`, `jive:schema`: the task schema `src/index.ts` exports, which must be the one the settings use |
+| A field of the task changes | conditional start event | `jive:kind="change"`, `jive:field`; with `jive:resumes="<end state>"`, the change moves the task's flows waiting at that end state back onto the event's line |
+| A timer | timer start event with a `timeCycle` such as `R/P1D`, `R/PT6H`, `R/PT30M` or `R/P1W`; each tick creates one task from the task schema's defaults, so every field has one | `jive:kind="timer"` |
+| A request | signal start event | `jive:kind="request"` |
+| A code step | service task | `jive:kind="code"`, `jive:export` |
+| An agent step | task | `jive:kind="agent"`, `jive:export` |
+| A sub-workflow | call activity: another diagram's workflow in this package, or a built workflow `src/index.ts` exports | `jive:kind="workflow"`, `jive:export` |
+| One sub-workflow task per entry of a list field | parallel multi-instance call activity; the step's one end state is `ended` | `jive:kind="workflow"`, `jive:export`, `jive:each` |
+| A decision on a step's end states | exclusive gateway right after the step, one flow out named by each end state | `jive:ends`: the step's export |
+| A join, such as the start of a loop | exclusive gateway with one flow out | none |
+| An end state | end event | `jive:end` |
+
+A step with one end state has one flow out to the next element. A step with several leads into its decision.
+
+## What fails
+
+Each problem is reported as `<file>:<line> (<element id>): <message>`, with the line the element is written on, and
+every problem in every diagram is reported at once:
+
+- a step export, task schema or process settings that doesn't exist, or isn't a definition;
+- a step bound with a kind (`code`, `agent`, `workflow`) other than its export's, or drawn as another BPMN element
+  than its kind's;
+- a decision flow named by an end state its step doesn't declare;
+- a step end state with nowhere to go: no flow out of its decision is named by it, a step with several end states has
+  no decision, or no flow leaves the step;
+- an unknown event, an event drawn as another start event than its kind's, a task schema that isn't the workflow's,
+  an unknown or non-list field, a timer without a repeating `timeCycle`, or a timer-started workflow whose task has a
+  field without a default (`{}` doesn't decode through its schema);
+- an end event naming an end state the settings don't declare;
+- a step that appears twice, or that nothing leads to;
+- a `jive:` attribute the extension doesn't define, XML that isn't BPMN, or a BPMN element a workflow can't run yet
+  (a parallel gateway, an intermediate or boundary event, a sub-process).
+
+## Using it
+
+```ts
+import { BunServices } from "@effect/platform-bun";
+import { compileWorkflowPackage, ModuleLoaderLive, writeGeneratedFiles } from "jive-abstract-agentic-workflow";
+
+const program = Effect.gen(function* () {
+  const files = yield* compileWorkflowPackage({ packageRoot });
+  yield* writeGeneratedFiles({ packageRoot, files });
+});
+```
+
+`compileWorkflowPackage` loads the package's `src/index.ts` and each module a process names in `jive:module` in the running Bun process to
+read what they export. It fails with `WorkflowContractInvalid` carrying every diagnostic.
+
+## Developing
+
+```
+bun install
+bun run typecheck
+bun run test
+```
+
+`src/fixtures/decomp-workflows/` is a sample workflow package holding Match a function and Decompile game, and the
+tests compile it. Its two diagrams are the samples bpmn-js renders, with `jive:schema` naming the exported task schemas.

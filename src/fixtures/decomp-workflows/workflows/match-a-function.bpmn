@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Match a function (DESIGN.md, "The BPMN contract"). No positions: bpmn-auto-layout adds them.
+     jive:kind and jive:export bind each element to the Effect value exported from the workflow package. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:jive="https://jive.sh/schema/workflow/1"
+                  id="matchAFunctionDefinitions" targetNamespace="https://jive.sh/workflows">
+  <bpmn:message id="functionTask" name="function" />
+  <bpmn:process id="matchAFunction" name="Match a function" isExecutable="true" jive:export="matchAFunction" jive:module="./src/match-a-function.ts">
+
+    <bpmn:startEvent id="functionArrives" name="a function arrives" jive:kind="task" jive:schema="functionTask">
+      <bpmn:outgoing>toBackInLine</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="functionTask" />
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="backInLine" name="back in line">
+      <bpmn:incoming>toBackInLine</bpmn:incoming>
+      <bpmn:incoming>foundSomethingNew</bpmn:incoming>
+      <bpmn:outgoing>toDecompile</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:callActivity id="decompile" name="Decompile" calledElement="decompile" jive:kind="workflow" jive:export="decompile">
+      <bpmn:incoming>toDecompile</bpmn:incoming>
+      <bpmn:outgoing>toDecompileEnded</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:exclusiveGateway id="decompileEnded" name="Decompile ended" jive:ends="decompile">
+      <bpmn:incoming>toDecompileEnded</bpmn:incoming>
+      <bpmn:outgoing>matched</bpmn:outgoing>
+      <bpmn:outgoing>noProgress</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:task id="learnFromBlocked" name="Learn from blocked" jive:kind="agent" jive:export="learnFromBlocked">
+      <bpmn:incoming>noProgress</bpmn:incoming>
+      <bpmn:outgoing>toLearnEnded</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="learnEnded" name="Learn from blocked ended" jive:ends="learnFromBlocked">
+      <bpmn:incoming>toLearnEnded</bpmn:incoming>
+      <bpmn:outgoing>nothingNew</bpmn:outgoing>
+      <bpmn:outgoing>foundSomethingNew</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="endNoProgress" name="no progress" jive:end="no progress">
+      <bpmn:incoming>nothingNew</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:callActivity id="fitTheSource" name="Fit the source" calledElement="fitTheSource" jive:kind="workflow" jive:export="fitTheSource">
+      <bpmn:incoming>matched</bpmn:incoming>
+      <bpmn:outgoing>toBuild</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:callActivity id="build" name="Build" calledElement="build" jive:kind="workflow" jive:export="build">
+      <bpmn:incoming>toBuild</bpmn:incoming>
+      <bpmn:outgoing>toBehave</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:callActivity id="behave" name="Behave" calledElement="behave" jive:kind="workflow" jive:export="behave">
+      <bpmn:incoming>toBehave</bpmn:incoming>
+      <bpmn:outgoing>toBehaves</bpmn:outgoing>
+    </bpmn:callActivity>
+    <bpmn:endEvent id="endBehaves" name="behaves" jive:end="behaves">
+      <bpmn:incoming>toBehaves</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <bpmn:sequenceFlow id="toBackInLine" sourceRef="functionArrives" targetRef="backInLine" />
+    <bpmn:sequenceFlow id="toDecompile" sourceRef="backInLine" targetRef="decompile" />
+    <bpmn:sequenceFlow id="toDecompileEnded" sourceRef="decompile" targetRef="decompileEnded" />
+    <bpmn:sequenceFlow id="matched" name="matched" sourceRef="decompileEnded" targetRef="fitTheSource" />
+    <bpmn:sequenceFlow id="noProgress" name="no progress" sourceRef="decompileEnded" targetRef="learnFromBlocked" />
+    <bpmn:sequenceFlow id="toLearnEnded" sourceRef="learnFromBlocked" targetRef="learnEnded" />
+    <bpmn:sequenceFlow id="nothingNew" name="nothing new" sourceRef="learnEnded" targetRef="endNoProgress" />
+    <bpmn:sequenceFlow id="foundSomethingNew" name="found something new" sourceRef="learnEnded" targetRef="backInLine" />
+    <bpmn:sequenceFlow id="toBuild" sourceRef="fitTheSource" targetRef="build" />
+    <bpmn:sequenceFlow id="toBehave" sourceRef="build" targetRef="behave" />
+    <bpmn:sequenceFlow id="toBehaves" sourceRef="behave" targetRef="endBehaves" />
+
+  </bpmn:process>
+</bpmn:definitions>

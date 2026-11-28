@@ -1,0 +1,61 @@
+import type { Option } from "effect";
+
+/**
+ * A validated workflow: the events that start its flows, its steps, and the lines between them. Every line becomes one
+ * of the platform's queues, and each event and each (step, end state) pair has exactly one line out of it.
+ */
+export interface WorkflowGraph {
+  readonly source: string;
+  readonly workflow: { readonly exportName: string; readonly modulePath: string };
+  readonly endStates: ReadonlyArray<string>;
+  readonly events: ReadonlyArray<WorkflowEvent>;
+  readonly steps: ReadonlyArray<WorkflowStep>;
+  readonly lines: ReadonlyArray<WorkflowLine>;
+}
+
+export type WorkflowEvent =
+  | { readonly kind: "task"; readonly id: string; readonly line: number }
+  | { readonly kind: "change"; readonly id: string; readonly field: string; readonly resumes: Option.Option<string>; readonly line: number }
+  | { readonly kind: "timer"; readonly id: string; readonly everyMs: number; readonly line: number }
+  | { readonly kind: "request"; readonly id: string; readonly line: number };
+
+interface StepCommon {
+  readonly exportName: string;
+  readonly label: string;
+  readonly endStates: ReadonlyArray<string>;
+  readonly line: number;
+}
+
+export type WorkflowStep =
+  | (StepCommon & { readonly kind: "code" | "agent" })
+  | (StepCommon & {
+      readonly kind: "workflow";
+      /** Whether the sub-workflow is compiled from another diagram in this package, or exported built by `src/index.ts`. */
+      readonly definedBy: "diagram" | "index";
+      /** With `each <field>`: one task of the sub-workflow per entry of the task's list field. */
+      readonly each: Option.Option<string>;
+    });
+
+export type LineSource =
+  | { readonly _tag: "Event"; readonly event: string }
+  | { readonly _tag: "StepEnd"; readonly step: string; readonly endState: string };
+
+export type LineTarget =
+  | { readonly _tag: "Step"; readonly step: string }
+  | { readonly _tag: "WorkflowEnd"; readonly endState: string };
+
+export interface WorkflowLine {
+  readonly from: LineSource;
+  readonly to: LineTarget;
+  /** The diagram line of the element the line leads into. */
+  readonly line: number;
+}
+
+/**
+ * The one end state of a step written `<<workflow <export> each <field>>>`, reached once every task it made has
+ * ended. It is `everySubWorkflowTaskEnded` of `@jive-sh/workflow-platform`'s next major version, copied here until
+ * that version is published and this package can import it.
+ */
+export const EACH_STEP_END_STATE = "ended";
+
+export const MILLISECONDS_PER = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 } as const;
