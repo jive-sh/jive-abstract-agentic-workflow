@@ -221,6 +221,36 @@ describe("validateWorkflowDiagram", () => {
     ]);
   });
 
+  test("jive:collect appends each sub-workflow task ending in jive:collectWhen to a list field", async () => {
+    const collecting = decompileGameWith('jive:each="functions"', 'jive:each="functions" jive:collect="matchedFunctions" jive:collectWhen="behaves"');
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "decompile-game.bpmn", source: collecting }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    const graph = Result.isSuccess(validated) ? validated.success : undefined;
+    expect(graph?.steps.find((step) => step.exportName === "matchAFunction")).toMatchObject({
+      kind: "workflow",
+      collect: Option.some({ endState: "behaves", into: "matchedFunctions" }),
+    });
+    const emitted = graph === undefined ? "" : emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    expect(emitted).toContain(
+      '    matchAFunction: step.each({ workflow: matchAFunction, each: "functions", collect: { endState: "behaves", into: "matchedFunctions" } }),',
+    );
+  });
+
+  test("fails on jive:collect without jive:collectWhen, without jive:each, into a field that isn't a list, or on an end state the sub-workflow lacks", async () => {
+    expect(await problemsOf(decompileGameWith('jive:each="functions"', 'jive:each="functions" jive:collect="matchedFunctions"'))).toEqual([
+      "matchAFunction: jive:collect names the list field and jive:collectWhen the sub-workflow's end state whose tasks it collects, so a step has both or neither",
+    ]);
+    expect(await problemsOf(decompileGameWith('jive:each="functions"', 'jive:each="functions" jive:collect="name" jive:collectWhen="behaves"'))).toEqual([
+      "matchAFunction: the task field \"name\" isn't a list, so jive:collect can't append to it",
+    ]);
+    expect(await problemsOf(decompileGameWith('jive:each="functions"', 'jive:each="functions" jive:collect="matchedFunctions" jive:collectWhen="matched"'))).toEqual([
+      'matchAFunction: jive:collectWhen names "matched", which isn\'t an end state of matchAFunction; its end states are "behaves", "no progress"',
+    ]);
+    expect(
+      await problemsOf(matchAFunctionWith('jive:export="decompile"', 'jive:export="decompile" jive:collect="source" jive:collectWhen="behaves"')),
+    ).toEqual(["decompile: jive:collect appends each sub-workflow task's fields to a list as it ends, so only a step with jive:each has it"]);
+  });
+
   test("fails on jive:each over an unknown field", async () => {
     expect(await problemsOf(decompileGameWith('jive:each="functions"', 'jive:each="funtions"'))).toEqual([
       'matchAFunction: the workflow\'s task has no field "funtions"; its fields are "functions", "builtFunctions", "matchedFunctions", "name"',

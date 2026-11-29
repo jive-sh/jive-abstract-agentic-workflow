@@ -40,6 +40,11 @@ export type WorkflowStep =
       readonly resumedEndStates: ReadonlyArray<string>;
       /** The fields copied from the sub-workflow's task onto this one when its end ends the step (`jive:returns`). */
       readonly returns: ReadonlyArray<string>;
+      /**
+       * With `each`: each sub-workflow task that ends in `endState` has its fields appended to the list field `into` as it
+       * ends (`jive:collect` and `jive:collectWhen`), which starts this task's change events on `into`.
+       */
+      readonly collect: Option.Option<{ readonly endState: string; readonly into: string }>;
     });
 
 export type LineSource =

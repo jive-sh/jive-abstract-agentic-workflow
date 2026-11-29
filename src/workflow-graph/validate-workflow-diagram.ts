@@ -151,6 +151,36 @@ export const validateWorkflowDiagram = (input: {
         }
       }
     }
+    let collect: Option.Option<{ readonly endState: string; readonly into: string }> = Option.none();
+    if (Option.isSome(node.collect) || Option.isSome(node.collectWhen)) {
+      if (Option.isNone(node.collect) || Option.isNone(node.collectWhen)) {
+        report(node, "jive:collect names the list field and jive:collectWhen the sub-workflow's end state whose tasks it collects, so a step has both or neither");
+        return;
+      }
+      if (Option.isNone(maybeEach)) {
+        report(node, "jive:collect appends each sub-workflow task's fields to a list as it ends, so only a step with jive:each has it");
+        return;
+      }
+      const into = node.collect.value;
+      const endState = node.collectWhen.value;
+      const maybeFields = taskFields();
+      if (Option.isSome(maybeFields)) {
+        const field = maybeFields.value.get(into);
+        if (field === undefined) {
+          report(node, `jive:collect names "${into}", which the workflow's task doesn't have; its fields are ${list([...maybeFields.value.keys()])}`);
+          return;
+        }
+        if (!field.list) {
+          report(node, `the task field "${into}" isn't a list, so jive:collect can't append to it`);
+          return;
+        }
+      }
+      if (exported._tag !== "RunnableStep" && !exported.endStates.includes(endState)) {
+        report(node, `jive:collectWhen names "${endState}", which isn't an end state of ${exportName}; its end states are ${list([...exported.endStates])}`);
+        return;
+      }
+      collect = Option.some({ endState, into });
+    }
     const common = { exportName, label: Option.getOrElse(node.name, () => exportName), line: node.line };
     const step: WorkflowStep =
       exported._tag === "RunnableStep"
@@ -163,6 +193,7 @@ export const validateWorkflowDiagram = (input: {
             endStates: Option.isSome(maybeEach) ? [EACH_STEP_END_STATE] : exported.endStates,
             resumedEndStates: Option.isSome(maybeEach) ? [] : exported.resumedEndStates,
             returns,
+            collect,
           };
     stepsByNode.set(node.id, step);
     stepsByExport.set(exportName, { step, node });

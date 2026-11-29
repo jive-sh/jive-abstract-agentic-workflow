@@ -38,8 +38,13 @@ const eventLiteral = (event: WorkflowEvent): string => {
 
 const stepLiteral = (step: WorkflowStep): string => {
   if (step.kind !== "workflow") return step.exportName;
-  const builder = Option.isSome(step.each)
-    ? `step.each({ workflow: ${step.exportName}, each: ${literal(step.each.value)} })`
+  const each = step.each;
+  const builder = Option.isSome(each)
+    ? Option.match(step.collect, {
+        onNone: () => `step.each({ workflow: ${step.exportName}, each: ${literal(each.value)} })`,
+        onSome: (collect) =>
+          `step.each({ workflow: ${step.exportName}, each: ${literal(each.value)}, collect: { endState: ${literal(collect.endState)}, into: ${literal(collect.into)} } })`,
+      })
     : step.returns.length > 0
       ? `step.workflow({ workflow: ${step.exportName}, returns: [${step.returns.map(literal).join(", ")}] })`
       : `step.workflow({ workflow: ${step.exportName} })`;
