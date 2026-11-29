@@ -14,7 +14,7 @@ export const jiveModdleExtension = {
   xml: { tagAlias: "lowerCase" },
   types: [
     { name: "Process", extends: ["bpmn:Process"], properties: [attribute("export"), attribute("module")] },
-    { name: "StartEvent", extends: ["bpmn:StartEvent"], properties: [attribute("kind"), attribute("schema"), attribute("field"), attribute("resumes")] },
+    { name: "StartEvent", extends: ["bpmn:StartEvent"], properties: [attribute("kind"), attribute("schema"), attribute("field"), attribute("resumes"), attribute("key"), attribute("leftAs")] },
     { name: "Activity", extends: ["bpmn:Activity"], properties: [attribute("kind"), attribute("export"), attribute("each"), attribute("returns")] },
     { name: "ExclusiveGateway", extends: ["bpmn:ExclusiveGateway"], properties: [attribute("ends")] },
     { name: "EndEvent", extends: ["bpmn:EndEvent"], properties: [attribute("end")] },

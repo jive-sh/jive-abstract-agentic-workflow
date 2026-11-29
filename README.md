@@ -48,6 +48,7 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 | A field of the task changes | conditional start event | `jive:kind="change"`, `jive:field`; with `jive:resumes="<end state>"`, the change moves the task's flows waiting at that end state back onto the event's line |
 | A timer | timer start event with a `timeCycle` such as `R/P1D`, `R/PT6H`, `R/PT30M` or `R/P1W`; each tick creates one task from the task schema's defaults, so every field has one | `jive:kind="timer"` |
 | A request | signal start event | `jive:kind="request"` |
+| An item of a declared list | message start event; a `step.syncList` step of the workflow keeps one task per item, naming the event `"list"` | `jive:kind="list"`, `jive:key` (the string field naming each item), `jive:leftAs` (the end state of a task whose item left the list) |
 | A code step | service task | `jive:kind="code"`, `jive:export` |
 | An agent step | task | `jive:kind="agent"`, `jive:export` |
 | A sub-workflow | call activity: another diagram's workflow in this package, or a built workflow `src/index.ts` exports | `jive:kind="workflow"`, `jive:export` |

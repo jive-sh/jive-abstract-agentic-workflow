@@ -24,6 +24,8 @@ const ModdleElement = Schema.Struct({
   schema: OptionalString,
   field: OptionalString,
   resumes: OptionalString,
+  key: OptionalString,
+  leftAs: OptionalString,
   each: OptionalString,
   returns: OptionalString,
   ends: OptionalString,
@@ -90,6 +92,8 @@ const nodeOf = (element: ModdleElement, located: { readonly id: string; readonly
         schema: optional(element.schema),
         field: optional(element.field),
         resumes: optional(element.resumes),
+        key: optional(element.key),
+        leftAs: optional(element.leftAs),
       });
     }
     case "bpmn:ExclusiveGateway":

@@ -19,7 +19,7 @@ type StepKind = WorkflowStep["kind"];
 const list = (values: ReadonlyArray<string>): string => values.map((value) => `"${value}"`).join(", ");
 
 /** The BPMN start event each `jive:kind` of event is drawn as. */
-const START_EVENT_OF_KIND = { task: "message", change: "conditional", timer: "timer", request: "signal" } as const;
+const START_EVENT_OF_KIND = { task: "message", change: "conditional", timer: "timer", request: "signal", list: "message" } as const;
 
 /** The BPMN element each kind of step is drawn as. */
 const ACTIVITY_OF_KIND: Readonly<Record<StepKind, string>> = { code: "bpmn:ServiceTask", agent: "bpmn:Task", workflow: "bpmn:CallActivity" };
@@ -174,8 +174,8 @@ export const validateWorkflowDiagram = (input: {
       return Option.none();
     }
     const kind = node.kind.value;
-    if (kind !== "task" && kind !== "change" && kind !== "timer" && kind !== "request") {
-      report(node, `jive:kind="${kind}" isn't an event: a start event's jive:kind is "task", "change", "timer" or "request"`);
+    if (kind !== "task" && kind !== "change" && kind !== "timer" && kind !== "request" && kind !== "list") {
+      report(node, `jive:kind="${kind}" isn't an event: a start event's jive:kind is "task", "change", "timer", "request" or "list"`);
       return Option.none();
     }
     if (node.definition !== START_EVENT_OF_KIND[kind]) {
@@ -248,6 +248,23 @@ export const validateWorkflowDiagram = (input: {
       }
       case "request":
         return Option.some({ kind: "request", id: "request", line: node.line });
+      case "list": {
+        if (Option.isNone(node.key) || Option.isNone(node.leftAs)) {
+          report(node, "a list start event names the field that keys its items in jive:key, and the end state of a task whose item left the list in jive:leftAs");
+          return Option.none();
+        }
+        const key = node.key.value;
+        const maybeFields = taskFields();
+        if (Option.isSome(maybeFields) && !maybeFields.value.has(key)) {
+          report(node, `the workflow's task has no field "${key}"; its fields are ${list([...maybeFields.value.keys()])}`);
+          return Option.none();
+        }
+        if (Option.isSome(maybeWorkflow) && !maybeWorkflow.value.endStates.includes(node.leftAs.value)) {
+          report(node, `jive:leftAs names the end state "${node.leftAs.value}", which the workflow doesn't declare; it declares ${list(maybeWorkflow.value.endStates)}`);
+          return Option.none();
+        }
+        return Option.some({ kind: "list", id: "list", key, leftAs: node.leftAs.value, line: node.line });
+      }
     }
   };
 

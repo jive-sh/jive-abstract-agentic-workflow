@@ -23,6 +23,8 @@ const eventLiteral = (event: WorkflowEvent): string => {
     case "task":
     case "request":
       return `{ kind: ${literal(event.kind)} }`;
+    case "list":
+      return `{ kind: "list", key: ${literal(event.key)}, leftAs: ${literal(event.leftAs)} }`;
     case "change":
       return Option.match(event.resumes, {
         onNone: () => `{ kind: "change", field: ${literal(event.field)} }`,

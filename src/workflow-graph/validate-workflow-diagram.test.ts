@@ -129,7 +129,7 @@ describe("validateWorkflowDiagram", () => {
 
   test("fails on an unknown event", async () => {
     expect(await problemsOf(matchAFunctionWith('jive:kind="task"', 'jive:kind="arrival"'))).toEqual([
-      'functionArrives: jive:kind="arrival" isn\'t an event: a start event\'s jive:kind is "task", "change", "timer" or "request"',
+      'functionArrives: jive:kind="arrival" isn\'t an event: a start event\'s jive:kind is "task", "change", "timer", "request" or "list"',
     ]);
   });
 
@@ -204,6 +204,20 @@ describe("validateWorkflowDiagram", () => {
     ]);
     expect(await problemsOf(matchAFunctionWith('jive:export="learnFromBlocked"', 'jive:export="learnFromBlocked" jive:returns="source"'))).toEqual([
       "learnFromBlocked: jive:returns copies a sub-workflow task's fields onto this task when it ends, so only a workflow step without jive:each has it",
+    ]);
+  });
+
+  test("a list start event keys one task per item, and leaves a task whose item left the list in its end state", async () => {
+    const listed = edited({
+      source: fullByteCheckWith('jive:kind="timer">', 'jive:kind="list" jive:key="checkedBytes" jive:leftAs="checked">'),
+      from: "<bpmn:timerEventDefinition>\n        <bpmn:timeCycle xsi:type=\"bpmn:tFormalExpression\">R/P1D</bpmn:timeCycle>\n      </bpmn:timerEventDefinition>",
+      to: "<bpmn:messageEventDefinition />",
+    });
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: listed }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    expect(Result.isSuccess(validated) ? validated.success.events : validated.failure).toMatchObject([{ kind: "list", id: "list", key: "checkedBytes", leftAs: "checked" }]);
+    expect(await problemsOf(listed.replace('jive:leftAs="checked"', 'jive:leftAs="gone"'))).toEqual([
+      'everyDay: jive:leftAs names the end state "gone", which the workflow doesn\'t declare; it declares "checked"',
     ]);
   });
 

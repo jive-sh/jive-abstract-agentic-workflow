@@ -37,6 +37,9 @@ export type DiagramNode =
       readonly field: Option.Option<string>;
       /** For a change start event: the end state whose waiting flows it moves back onto its line. */
       readonly resumes: Option.Option<string>;
+      /** For a list start event: the string field naming each item, and the end state of a task whose item left the list. */
+      readonly key: Option.Option<string>;
+      readonly leftAs: Option.Option<string>;
     })
   | (Located & {
       readonly _tag: "Activity";
