@@ -292,9 +292,15 @@ describe("validateWorkflowDiagram", () => {
     ]);
   });
 
+  test("a timer start event repeats every so many seconds, as decomp-service's Conversion check does every thirty", async () => {
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: fullByteCheckWith(">R/P1D<", ">R/PT30S<") }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    expect(Result.isSuccess(validated) ? validated.success.events : validated.failure).toMatchObject([{ kind: "timer", id: "timer.30.second", everyMs: 30_000 }]);
+  });
+
   test("fails on a timer start event without a repeating timeCycle", async () => {
     expect(await problemsOf(fullByteCheckWith(">R/P1D<", ">P1D<"))).toEqual([
-      'everyDay: a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M or R/P1W; this one has "P1D"',
+      'everyDay: a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M, R/PT30S or R/P1W; this one has "P1D"',
     ]);
   });
 

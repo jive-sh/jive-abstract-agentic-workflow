@@ -26,7 +26,7 @@ const ACTIVITY_OF_KIND: Readonly<Record<StepKind, string>> = { code: "bpmn:Servi
 
 const formatIssue = SchemaIssue.makeFormatterDefault();
 
-const TIME_CYCLE = /^R\/P(?:(\d+)W|(\d+)D|T(?:(\d+)H|(\d+)M))$/;
+const TIME_CYCLE = /^R\/P(?:(\d+)W|(\d+)D|T(?:(\d+)H|(\d+)M|(\d+)S))$/;
 
 /**
  * Checks a BPMN workflow diagram against the definitions its package exports and, when every check passes, returns
@@ -264,7 +264,7 @@ export const validateWorkflowDiagram = (input: {
       case "timer": {
         const cycle = TIME_CYCLE.exec(Option.getOrElse(node.timeCycle, () => ""));
         if (cycle === null) {
-          report(node, `a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M or R/P1W; this one has ${Option.match(node.timeCycle, { onNone: () => "none", onSome: (text) => `"${text}"` })}`);
+          report(node, `a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M, R/PT30S or R/P1W; this one has ${Option.match(node.timeCycle, { onNone: () => "none", onSome: (text) => `"${text}"` })}`);
           return Option.none();
         }
         if (Option.isSome(maybeWorkflow)) {
@@ -278,7 +278,8 @@ export const validateWorkflowDiagram = (input: {
           cycle[1] !== undefined ? { count: Number(cycle[1]), unit: "week" as const }
           : cycle[2] !== undefined ? { count: Number(cycle[2]), unit: "day" as const }
           : cycle[3] !== undefined ? { count: Number(cycle[3]), unit: "hour" as const }
-          : { count: Number(cycle[4]), unit: "minute" as const };
+          : cycle[4] !== undefined ? { count: Number(cycle[4]), unit: "minute" as const }
+          : { count: Number(cycle[5]), unit: "second" as const };
         return Option.some({
           kind: "timer",
           id: `timer.${period.count}.${period.unit}`,

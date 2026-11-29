@@ -69,4 +69,4 @@ export interface WorkflowLine {
  */
 export const EACH_STEP_END_STATE = "ended";
 
-export const MILLISECONDS_PER = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 } as const;
+export const MILLISECONDS_PER = { second: 1_000, minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 } as const;
