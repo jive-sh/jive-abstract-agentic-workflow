@@ -251,6 +251,23 @@ describe("validateWorkflowDiagram", () => {
     ).toEqual(["decompile: jive:collect appends each sub-workflow task's fields to a list as it ends, so only a step with jive:each has it"]);
   });
 
+  test("fails on an inputs gate settled by an end state the workflow doesn't end in, and passes one it does", async () => {
+    const gate = (inputsSettledBy: ReadonlyArray<string>): PackageDefinitions => ({
+      ...definitions,
+      indexExports: new Map([
+        ...definitions.indexExports,
+        ["fullByteCheck", decodeExportedValue({ kind: "code", endStates: ["checked"], inputsSettledBy, run: function* () {} })],
+      ]),
+    });
+    const problemsWith = async (inputsSettledBy: ReadonlyArray<string>) => {
+      const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: FULL_BYTE_CHECK }));
+      const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions: gate(inputsSettledBy) });
+      return (Result.isFailure(validated) ? validated.failure : []).filter((d) => d.element === "fullByteCheck").map((d) => d.message);
+    };
+    expect(await problemsWith(["measured"])).toEqual(['fullByteCheck is settled by "measured", which the workflow doesn\'t end in; it declares "checked"']);
+    expect(await problemsWith(["checked"])).toEqual([]);
+  });
+
   test("fails on jive:each over an unknown field", async () => {
     expect(await problemsOf(decompileGameWith('jive:each="functions"', 'jive:each="funtions"'))).toEqual([
       'matchAFunction: the workflow\'s task has no field "funtions"; its fields are "functions", "builtFunctions", "matchedFunctions", "name"',

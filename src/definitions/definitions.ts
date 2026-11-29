@@ -14,6 +14,8 @@ const RunnableStep = Schema.Struct({
   kind: Schema.Literals(["code", "agent"]),
   endStates: EndStates,
   run: Schema.declare(isFunction),
+  // An inputs gate's (`step.inputsChanged`): the workflow's end states a turn settles its fingerprint by.
+  inputsSettledBy: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 /** A task schema: the platform's `TaskSchema`, its attribute fields an Effect Schema struct. */
@@ -47,7 +49,7 @@ export interface TaskFields {
 
 /** One export of a module, as the validator sees it. A task is identified by its fields schema, the same object wherever it is used. */
 export type ExportedValue =
-  | { readonly _tag: "RunnableStep"; readonly kind: "code" | "agent"; readonly endStates: ReadonlyArray<string> }
+  | { readonly _tag: "RunnableStep"; readonly kind: "code" | "agent"; readonly endStates: ReadonlyArray<string>; readonly inputsSettledBy: ReadonlyArray<string> }
   | { readonly _tag: "TaskSchema"; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
   | { readonly _tag: "WorkflowSettings"; readonly endStates: ReadonlyArray<string>; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
   /** `endStates` are those a parent's step ends in; `resumedEndStates`, which a change event of its resumes, the step waits at. */
@@ -104,6 +106,6 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
   const taskSchema = decodeTaskSchema(value);
   if (Result.isSuccess(taskSchema)) return { _tag: "TaskSchema", fieldsSchema: taskSchema.success.fields, task: taskFieldsOf(taskSchema.success.fields) };
   const step = decodeRunnableStep(value);
-  if (Result.isSuccess(step)) return { _tag: "RunnableStep", kind: step.success.kind, endStates: step.success.endStates };
+  if (Result.isSuccess(step)) return { _tag: "RunnableStep", kind: step.success.kind, endStates: step.success.endStates, inputsSettledBy: step.success.inputsSettledBy ?? [] };
   return { _tag: "NotADefinition", reason: formatIssue(step.failure.issue) };
 };

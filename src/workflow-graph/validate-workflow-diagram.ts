@@ -103,6 +103,15 @@ export const validateWorkflowDiagram = (input: {
       report(node, `this step is bound as ${boundKind}, but the export ${exportName} is ${exportedDescription}`);
       return;
     }
+    if (exported._tag === "RunnableStep" && Option.isSome(maybeWorkflow)) {
+      // A turn settles an inputs gate's fingerprint only by ending in one of these, so one the workflow can't end in
+      // never settles it, and every turn does the work again.
+      const unknown = exported.inputsSettledBy.filter((endState) => !maybeWorkflow.value.endStates.includes(endState));
+      if (unknown.length > 0) {
+        report(node, `${exportName} is settled by ${list(unknown)}, which the workflow doesn't end in; it declares ${list(maybeWorkflow.value.endStates)}`);
+        return;
+      }
+    }
     if (node.multiInstance === "sequential") {
       report(node, "a sequential multi-instance step isn't supported yet: one task per list entry is a parallel multi-instance call activity");
       return;
