@@ -49,9 +49,11 @@ export const validateWorkflowDiagram = (input: {
   const taskFields = () => Option.map(maybeWorkflow, (workflow) => workflow.task.fields);
 
   /** A workflow another diagram of this package defines wins over an export of the same name, since it is built from it. */
-  const exportForStep = (exportName: string): Option.Option<ExportedValue | { readonly _tag: "DiagramWorkflow"; readonly endStates: ReadonlyArray<string> }> => {
+  const exportForStep = (
+    exportName: string,
+  ): Option.Option<ExportedValue | { readonly _tag: "DiagramWorkflow"; readonly endStates: ReadonlyArray<string>; readonly resumedEndStates: ReadonlyArray<string> }> => {
     const diagramWorkflow = definitions.diagramWorkflows.get(exportName);
-    if (diagramWorkflow !== undefined) return Option.some({ _tag: "DiagramWorkflow", endStates: diagramWorkflow.endStates });
+    if (diagramWorkflow !== undefined) return Option.some({ _tag: "DiagramWorkflow", ...diagramWorkflow });
     return Option.fromUndefinedOr(definitions.indexExports.get(exportName));
   };
 
@@ -140,6 +142,7 @@ export const validateWorkflowDiagram = (input: {
             definedBy: exported._tag === "DiagramWorkflow" ? "diagram" : "index",
             each: maybeEach,
             endStates: Option.isSome(maybeEach) ? [EACH_STEP_END_STATE] : exported.endStates,
+            resumedEndStates: Option.isSome(maybeEach) ? [] : exported.resumedEndStates,
           };
     stepsByNode.set(node.id, step);
     stepsByExport.set(exportName, { step, node });
@@ -327,6 +330,10 @@ export const validateWorkflowDiagram = (input: {
           continue;
         }
         const endState = branch.name.value;
+        if (step.kind === "workflow" && step.resumedEndStates.includes(endState)) {
+          report(branch, `"${endState}" isn't an end of step ${step.exportName}: one of its workflow's change events resumes it, so the step waits there and no line leaves it`);
+          continue;
+        }
         if (!step.endStates.includes(endState)) {
           report(branch, `step ${step.exportName} has no end state "${endState}"; it declares ${list(step.endStates)}`);
           continue;

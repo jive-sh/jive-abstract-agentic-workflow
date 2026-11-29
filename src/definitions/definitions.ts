@@ -33,7 +33,10 @@ const WorkflowSettings = Schema.Struct({
 const BuiltWorkflow = Schema.Struct({
   name: Schema.String,
   endStates: EndStates,
-  graph: Schema.Struct({ name: Schema.String }),
+  graph: Schema.Struct({
+    name: Schema.String,
+    events: Schema.optionalKey(Schema.Array(Schema.Struct({ kind: Schema.String, resumes: Schema.optionalKey(Schema.String) }))),
+  }),
   task: TaskSchema,
 });
 
@@ -47,7 +50,8 @@ export type ExportedValue =
   | { readonly _tag: "RunnableStep"; readonly kind: "code" | "agent"; readonly endStates: ReadonlyArray<string> }
   | { readonly _tag: "TaskSchema"; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
   | { readonly _tag: "WorkflowSettings"; readonly endStates: ReadonlyArray<string>; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
-  | { readonly _tag: "BuiltWorkflow"; readonly endStates: ReadonlyArray<string>; readonly task: TaskFields }
+  /** `endStates` are those a parent's step ends in; `resumedEndStates`, which a change event of its resumes, the step waits at. */
+  | { readonly _tag: "BuiltWorkflow"; readonly endStates: ReadonlyArray<string>; readonly resumedEndStates: ReadonlyArray<string>; readonly task: TaskFields }
   | { readonly _tag: "NotADefinition"; readonly reason: string };
 
 /** The exports a diagram can bind to: the package's `src/index.ts`, and each module a `!workflow` line names. */
@@ -56,7 +60,7 @@ export interface PackageDefinitions {
   readonly indexExports: ReadonlyMap<string, ExportedValue>;
   readonly workflowModules: ReadonlyMap<string, ModuleExports>;
   /** The workflows this package's diagrams define, by the export their `!workflow` line names; another diagram's step can run one. */
-  readonly diagramWorkflows: ReadonlyMap<string, { readonly endStates: ReadonlyArray<string> }>;
+  readonly diagramWorkflows: ReadonlyMap<string, { readonly endStates: ReadonlyArray<string>; readonly resumedEndStates: ReadonlyArray<string> }>;
 }
 
 export type ModuleExports =
@@ -80,7 +84,13 @@ const taskFieldsOf = (fieldsSchema: Schema.Top): TaskFields => {
 export const decodeExportedValue = (value: unknown): ExportedValue => {
   const builtWorkflow = decodeBuiltWorkflow(value);
   if (Result.isSuccess(builtWorkflow)) {
-    return { _tag: "BuiltWorkflow", endStates: builtWorkflow.success.endStates, task: taskFieldsOf(builtWorkflow.success.task.fields) };
+    const resumed = (builtWorkflow.success.graph.events ?? []).flatMap((event) => (event.kind === "change" && event.resumes !== undefined ? [event.resumes] : []));
+    return {
+      _tag: "BuiltWorkflow",
+      endStates: builtWorkflow.success.endStates.filter((endState) => !resumed.includes(endState)),
+      resumedEndStates: resumed,
+      task: taskFieldsOf(builtWorkflow.success.task.fields),
+    };
   }
   const settings = decodeWorkflowSettings(value);
   if (Result.isSuccess(settings)) {

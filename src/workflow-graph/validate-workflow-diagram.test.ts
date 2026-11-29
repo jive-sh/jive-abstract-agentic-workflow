@@ -31,7 +31,7 @@ const definitions: PackageDefinitions = {
       },
     ],
   ]),
-  diagramWorkflows: new Map([["matchAFunction", { endStates: fixtureMatchAFunction.matchAFunction.endStates }]]),
+  diagramWorkflows: new Map([["matchAFunction", { endStates: fixtureMatchAFunction.matchAFunction.endStates, resumedEndStates: [] }]]),
 };
 
 const WORKFLOWS = join(import.meta.dir, "../fixtures/decomp-workflows/workflows");
@@ -173,6 +173,18 @@ describe("validateWorkflowDiagram", () => {
     expect(await problemsOf(matchAFunctionWith('jive:schema="functionTask"', 'jive:schema="functionTask" jive:resumes="behaves"'))).toEqual([
       'functionArrives: jive:resumes moves a task\'s waiting flows back when a field changes, so only a jive:kind="change" start event has it; this one is jive:kind="task"',
     ]);
+  });
+
+  test("fails on a line out of a sub-workflow's end state that one of its change events resumes", async () => {
+    const resumingDecompile = { ...fixtureIndex.decompile, graph: { name: "decompile", events: [{ kind: "change", resumes: "no progress" }] } };
+    const withResume: PackageDefinitions = { ...definitions, indexExports: new Map([...definitions.indexExports, ["decompile", decodeExportedValue(resumingDecompile)]]) };
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source: MATCH_A_FUNCTION }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions: withResume });
+    const problems = Result.isFailure(validated) ? validated.failure.map(formatDiagnostic) : [];
+    const line = MATCH_A_FUNCTION.split("\n").findIndex((text) => text.includes("<bpmn:sequenceFlow id=\"noProgress\"")) + 1;
+    expect(problems).toContain(
+      `match-a-function.bpmn:${line} (noProgress): "no progress" isn't an end of step decompile: one of its workflow's change events resumes it, so the step waits there and no line leaves it`,
+    );
   });
 
   test("fails on jive:each over an unknown field", async () => {

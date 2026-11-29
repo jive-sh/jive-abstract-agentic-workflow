@@ -72,7 +72,11 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
       Option.toArray(workflowOf(diagram)).flatMap((directive) => {
         const module = workflowModules.get(directive.modulePath);
         const settings = module?._tag === "Loaded" ? module.exports.get(directive.exportName) : undefined;
-        return settings?._tag === "WorkflowSettings" ? [[directive.exportName, { endStates: settings.endStates }] as const] : [];
+        // An end state one of its own change events resumes is no end of a parent's step: the parent waits there.
+        const resumed = diagram.nodes.flatMap((node) => (node._tag === "StartEvent" ? Option.toArray(node.resumes) : []));
+        return settings?._tag === "WorkflowSettings"
+          ? [[directive.exportName, { endStates: settings.endStates.filter((endState) => !resumed.includes(endState)), resumedEndStates: resumed }] as const]
+          : [];
       }),
     ),
   );

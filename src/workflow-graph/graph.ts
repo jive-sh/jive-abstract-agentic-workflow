@@ -34,6 +34,8 @@ export type WorkflowStep =
       readonly definedBy: "diagram" | "index";
       /** With `each <field>`: one task of the sub-workflow per entry of the task's list field. */
       readonly each: Option.Option<string>;
+      /** The sub-workflow's end states that one of its change events resumes: the step waits there, so no line leaves one. */
+      readonly resumedEndStates: ReadonlyArray<string>;
     });
 
 export type LineSource =
