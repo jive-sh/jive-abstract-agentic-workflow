@@ -5,19 +5,6 @@
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
-  "dependencies": {
-    "effect": "^4.1.7"
-  },
-  "peerDependencies": {
-    "@jive-sh/workflow-platform": "^1.1.0"
-  },
-  "devDependencies": {
-    "@jive-sh/workflow-platform": "^1.1.0",
-    "@types/bun": "^1.4.5",
-    "convex": "^1.51.0",
-    "jive-abstract-agentic-workflow": "0.1.0",
-    "typescript": "^5.9.3"
-  },
   "scripts": {
     "jive:cicd:get-config": "jive-agentic-workflow cicd get-config",
     "jive:cicd:build": "jive-agentic-workflow cicd build",
@@ -53,5 +40,17 @@
       "daemons": [],
       "provisionWithJive": null
     }
+  },
+  "peerDependencies": {
+    "@jive-sh/workflow-platform": "^1.4.0",
+    "effect": "^4.1.7"
+  },
+  "devDependencies": {
+    "@jive-sh/workflow-platform": "1.4.0",
+    "@types/bun": "^1.4.5",
+    "convex": "^1.51.0",
+    "effect": "4.1.7",
+    "jive-abstract-agentic-workflow": "0.1.0",
+    "typescript": "^5.9.3"
   }
 }
