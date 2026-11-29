@@ -46,6 +46,8 @@ export type DiagramNode =
       readonly kind: Option.Option<string>;
       readonly exportName: Option.Option<string>;
       readonly each: Option.Option<string>;
+      /** For a sub-workflow step: the fields, separated by spaces, copied from the sub-workflow's task onto this one when it ends. */
+      readonly returns: Option.Option<string>;
     })
   | (Located & { readonly _tag: "ExclusiveGateway"; readonly ends: Option.Option<string> })
   | (Located & { readonly _tag: "EndEvent"; readonly end: Option.Option<string> })

@@ -113,6 +113,25 @@ export const validateWorkflowDiagram = (input: {
         : "a parallel multi-instance call activity names the list field it runs over in jive:each");
       return;
     }
+    const returns = Option.match(node.returns, { onNone: () => [], onSome: (text) => text.split(/\s+/).filter((field) => field !== "") });
+    if (returns.length > 0) {
+      if (exported._tag === "RunnableStep" || Option.isSome(node.each)) {
+        report(node, "jive:returns copies a sub-workflow task's fields onto this task when it ends, so only a workflow step without jive:each has it");
+        return;
+      }
+      const parentFields = taskFields();
+      const childFields = exported._tag === "BuiltWorkflow" ? Option.some(exported.task.fields) : Option.none();
+      for (const field of returns) {
+        if (Option.isSome(parentFields) && !parentFields.value.has(field)) {
+          report(node, `jive:returns names "${field}", which the workflow's task doesn't have; its fields are ${list([...parentFields.value.keys()])}`);
+          return;
+        }
+        if (Option.isSome(childFields) && !childFields.value.has(field)) {
+          report(node, `jive:returns names "${field}", which ${exportName}'s task doesn't have; its fields are ${list([...childFields.value.keys()])}`);
+          return;
+        }
+      }
+    }
     const maybeEach = node.each;
     if (Option.isSome(maybeEach)) {
       if (exported._tag === "RunnableStep") {
@@ -143,6 +162,7 @@ export const validateWorkflowDiagram = (input: {
             each: maybeEach,
             endStates: Option.isSome(maybeEach) ? [EACH_STEP_END_STATE] : exported.endStates,
             resumedEndStates: Option.isSome(maybeEach) ? [] : exported.resumedEndStates,
+            returns,
           };
     stepsByNode.set(node.id, step);
     stepsByExport.set(exportName, { step, node });

@@ -54,6 +54,7 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 | One sub-workflow task per entry of a list field | parallel multi-instance call activity; the step's one end state is `ended` | `jive:kind="workflow"`, `jive:export`, `jive:each` |
 | A decision on a step's end states | exclusive gateway right after the step, one flow out named by each end state | `jive:ends`: the step's export |
 | A join, such as the start of a loop | exclusive gateway with one flow out | none |
+| A sub-workflow's fields back | the call activity of a workflow step without `jive:each` | `jive:returns`: fields, separated by spaces, copied from the sub-workflow's task onto this one when its end ends the step |
 | An end state | end event | `jive:end` |
 
 A step with one end state has one flow out to the next element. A step with several leads into its decision.

@@ -9,6 +9,7 @@ import * as fixtureDecompileGame from "../fixtures/decomp-workflows/src/decompil
 import * as fixtureFullByteCheck from "../fixtures/decomp-workflows/src/full-byte-check";
 import * as fixtureIndex from "../fixtures/decomp-workflows/src/index";
 import * as fixtureMatchAFunction from "../fixtures/decomp-workflows/src/match-a-function";
+import { emitWorkflowDefinition } from "../emit-workflow-definition";
 import { validateWorkflowDiagram } from "./validate-workflow-diagram";
 
 const exportsOf = (namespace: object) =>
@@ -185,6 +186,25 @@ describe("validateWorkflowDiagram", () => {
     expect(problems).toContain(
       `match-a-function.bpmn:${line} (noProgress): "no progress" isn't an end of step decompile: one of its workflow's change events resumes it, so the step waits there and no line leaves it`,
     );
+  });
+
+  test("a sub-workflow step returns the fields jive:returns names, into the emitted step", async () => {
+    const source = matchAFunctionWith('jive:export="decompile"', 'jive:export="decompile" jive:returns="source"');
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    const graph = Result.isSuccess(validated) ? validated.success : undefined;
+    expect(graph?.steps.find((step) => step.exportName === "decompile")).toMatchObject({ kind: "workflow", returns: ["source"] });
+    const emitted = graph === undefined ? "" : emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    expect(emitted).toContain('    decompile: step.workflow({ workflow: decompile, returns: ["source"] }),');
+  });
+
+  test("fails on jive:returns naming a field the task doesn't have, or on a step that isn't a workflow", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:export="decompile"', 'jive:export="decompile" jive:returns="nope"'))).toEqual([
+      'decompile: jive:returns names "nope", which the workflow\'s task doesn\'t have; its fields are "address", "source"',
+    ]);
+    expect(await problemsOf(matchAFunctionWith('jive:export="learnFromBlocked"', 'jive:export="learnFromBlocked" jive:returns="source"'))).toEqual([
+      "learnFromBlocked: jive:returns copies a sub-workflow task's fields onto this task when it ends, so only a workflow step without jive:each has it",
+    ]);
   });
 
   test("fails on jive:each over an unknown field", async () => {

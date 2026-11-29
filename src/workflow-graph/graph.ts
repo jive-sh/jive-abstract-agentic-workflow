@@ -36,6 +36,8 @@ export type WorkflowStep =
       readonly each: Option.Option<string>;
       /** The sub-workflow's end states that one of its change events resumes: the step waits there, so no line leaves one. */
       readonly resumedEndStates: ReadonlyArray<string>;
+      /** The fields copied from the sub-workflow's task onto this one when its end ends the step (`jive:returns`). */
+      readonly returns: ReadonlyArray<string>;
     });
 
 export type LineSource =

@@ -38,7 +38,9 @@ const stepLiteral = (step: WorkflowStep): string => {
   if (step.kind !== "workflow") return step.exportName;
   const builder = Option.isSome(step.each)
     ? `step.each({ workflow: ${step.exportName}, each: ${literal(step.each.value)} })`
-    : `step.workflow({ workflow: ${step.exportName} })`;
+    : step.returns.length > 0
+      ? `step.workflow({ workflow: ${step.exportName}, returns: [${step.returns.map(literal).join(", ")}] })`
+      : `step.workflow({ workflow: ${step.exportName} })`;
   return `${step.exportName}: ${builder}`;
 };
 

@@ -25,6 +25,7 @@ const ModdleElement = Schema.Struct({
   field: OptionalString,
   resumes: OptionalString,
   each: OptionalString,
+  returns: OptionalString,
   ends: OptionalString,
   end: OptionalString,
   sourceRef: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
@@ -110,6 +111,7 @@ const nodeOf = (element: ModdleElement, located: { readonly id: string; readonly
         kind: optional(element.kind),
         exportName: optional(element.export),
         each: optional(element.each),
+        returns: optional(element.returns),
       });
     }
   }
