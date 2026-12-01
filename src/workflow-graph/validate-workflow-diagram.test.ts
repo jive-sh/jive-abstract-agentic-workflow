@@ -334,3 +334,43 @@ describe("validateWorkflowDiagram", () => {
     ]);
   });
 });
+
+describe("a workflow's resources", () => {
+  const source = { provider: "git-host", type: "repository" };
+  /** Match a function, with its settings declaring `declares` and its agent step using `uses`. */
+  const problemsWith = async (input: { readonly declares?: unknown; readonly uses?: ReadonlyArray<string> }) => {
+    const settings = { ...fixtureMatchAFunction.matchAFunction, ...(input.declares !== undefined ? { resources: input.declares } : {}) };
+    const learnFromBlocked = { ...fixtureIndex.learnFromBlocked, ...(input.uses !== undefined ? { access: { services: [], resources: input.uses } } : {}) };
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source: MATCH_A_FUNCTION }));
+    const validated = validateWorkflowDiagram({
+      diagram: read.diagram,
+      definitions: {
+        ...definitions,
+        indexExports: exportsOf({ ...fixtureIndex, learnFromBlocked }),
+        workflowModules: new Map([["./src/match-a-function.ts", { _tag: "Loaded", exports: exportsOf({ ...fixtureMatchAFunction, matchAFunction: settings }) }]]),
+      },
+    });
+    return Result.isFailure(validated) ? validated.failure.map((diagnostic) => diagnostic.message) : [];
+  };
+
+  test("can be used by a step that names one the settings declare", async () => {
+    expect(await problemsWith({ declares: { source }, uses: ["source"] })).toEqual([]);
+  });
+
+  test.each([
+    { name: "undeclared, in a workflow that declares none", declares: undefined, says: "it declares none" },
+    { name: "undeclared, beside one that is declared", declares: { board: { provider: "task-board", type: "board" } }, says: 'it declares "board"' },
+  ])("refuse a step using one $name", async ({ declares, says }) => {
+    expect((await problemsWith({ declares, uses: ["source"] }))[0]).toBe(
+      `learnFromBlocked uses the resource "source", which the workflow doesn't declare; ${says}`,
+    );
+  });
+
+  test.each([
+    { name: "no provider", resource: { type: "repository" } },
+    { name: "no type", resource: { provider: "git-host" } },
+    { name: "an empty type", resource: { provider: "git-host", type: "" } },
+  ])("refuse a declaration with $name", async ({ resource }) => {
+    expect(await problemsWith({ declares: { source: resource } })).not.toEqual([]);
+  });
+});

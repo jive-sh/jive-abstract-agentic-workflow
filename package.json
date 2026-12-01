@@ -3,13 +3,13 @@
   "license": "MIT",
   "name": "jive-abstract-agentic-workflow",
   "description": "The Jive abstract that agentic workflow packages extend: it reads a workflow's BPMN 2.0 diagram, validates it against the Effect steps the package exports, and compiles both into the workflow the Convex component runs.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "dependencies": {
     "@effect/platform-bun": "^4.1.7",
     "bpmn-moddle": "10.3.1",
     "jive-abstract-abstraction": "0.1.0",
-    "jive-abstract-library": "0.15.0"
+    "jive-abstract-library": "0.17.0"
   },
   "scripts": {
     "jive:cicd:get-config": "jive-abstraction cicd get-config",

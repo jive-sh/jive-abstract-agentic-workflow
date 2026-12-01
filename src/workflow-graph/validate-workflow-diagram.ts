@@ -112,6 +112,14 @@ export const validateWorkflowDiagram = (input: {
         return;
       }
     }
+    if (exported._tag === "RunnableStep" && Option.isSome(maybeWorkflow)) {
+      const declared = maybeWorkflow.value.resources;
+      const undeclared = exported.resources.filter((name) => !declared.includes(name));
+      if (undeclared.length > 0) {
+        report(node, `${exportName} uses the resource ${list(undeclared)}, which the workflow doesn't declare; it declares ${declared.length === 0 ? "none" : list(declared)}`);
+        return;
+      }
+    }
     if (node.multiInstance === "sequential") {
       report(node, "a sequential multi-instance step isn't supported yet: one task per list entry is a parallel multi-instance call activity");
       return;

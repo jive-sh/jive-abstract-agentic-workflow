@@ -16,6 +16,8 @@ const RunnableStep = Schema.Struct({
   run: Schema.declare(isFunction),
   // An inputs gate's (`step.inputsChanged`): the workflow's end states a turn settles its fingerprint by.
   inputsSettledBy: Schema.optionalKey(Schema.Array(Schema.String)),
+  // The workflow's resources its access names. A step written as a plain object may have no access.
+  access: Schema.optionalKey(Schema.Struct({ resources: Schema.optionalKey(Schema.Array(Schema.String)) })),
 });
 
 /** A task schema: the platform's `TaskSchema`, its attribute fields an Effect Schema struct. */
@@ -29,6 +31,8 @@ const WorkflowSettings = Schema.Struct({
   task: TaskSchema,
   endStates: EndStates,
   budgets: Schema.Struct({ agents: Schema.Number, cpu: Schema.Number }),
+  // The resources it depends on; the generated workflow spreads the settings, so they reach its graph from there.
+  resources: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ provider: Schema.NonEmptyString, type: Schema.NonEmptyString }))),
 });
 
 /** A built workflow another package published: the platform's `WorkflowDefinition`. */
@@ -49,9 +53,9 @@ export interface TaskFields {
 
 /** One export of a module, as the validator sees it. A task is identified by its fields schema, the same object wherever it is used. */
 export type ExportedValue =
-  | { readonly _tag: "RunnableStep"; readonly kind: "code" | "agent"; readonly endStates: ReadonlyArray<string>; readonly inputsSettledBy: ReadonlyArray<string> }
+  | { readonly _tag: "RunnableStep"; readonly kind: "code" | "agent"; readonly endStates: ReadonlyArray<string>; readonly inputsSettledBy: ReadonlyArray<string>; readonly resources: ReadonlyArray<string> }
   | { readonly _tag: "TaskSchema"; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
-  | { readonly _tag: "WorkflowSettings"; readonly endStates: ReadonlyArray<string>; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
+  | { readonly _tag: "WorkflowSettings"; readonly endStates: ReadonlyArray<string>; readonly resources: ReadonlyArray<string>; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
   /** `endStates` are those a parent's step ends in; `resumedEndStates`, which a change event of its resumes, the step waits at. */
   | { readonly _tag: "BuiltWorkflow"; readonly endStates: ReadonlyArray<string>; readonly resumedEndStates: ReadonlyArray<string>; readonly task: TaskFields }
   | { readonly _tag: "NotADefinition"; readonly reason: string };
@@ -99,6 +103,7 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
     return {
       _tag: "WorkflowSettings",
       endStates: settings.success.endStates,
+      resources: Object.keys(settings.success.resources ?? {}),
       fieldsSchema: settings.success.task.fields,
       task: taskFieldsOf(settings.success.task.fields),
     };
@@ -106,6 +111,6 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
   const taskSchema = decodeTaskSchema(value);
   if (Result.isSuccess(taskSchema)) return { _tag: "TaskSchema", fieldsSchema: taskSchema.success.fields, task: taskFieldsOf(taskSchema.success.fields) };
   const step = decodeRunnableStep(value);
-  if (Result.isSuccess(step)) return { _tag: "RunnableStep", kind: step.success.kind, endStates: step.success.endStates, inputsSettledBy: step.success.inputsSettledBy ?? [] };
+  if (Result.isSuccess(step)) return { _tag: "RunnableStep", kind: step.success.kind, endStates: step.success.endStates, inputsSettledBy: step.success.inputsSettledBy ?? [], resources: step.success.access?.resources ?? [] };
   return { _tag: "NotADefinition", reason: formatIssue(step.failure.issue) };
 };
