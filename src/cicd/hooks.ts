@@ -7,14 +7,14 @@ import { PACKAGE_WORKFLOWS_MODULE } from "../emit-package-workflows";
 import { ModuleLoaderLive } from "../module-loader/impl";
 
 /**
- * The hooks of a workflow package. Its deploy only publishes a library, which a workforce installs its workflows from, so
+ * The hooks of a workflow package. Its deploy only publishes a library, which an organization installs its workflows from, so
  * each hook is jive-abstract-library's, run through its installed `jive-library` CLI, and the build adds two steps:
  * compiling the diagrams into `src/generated/` first, and exporting their list from the built package as `<package>/workflows`.
  */
 
 const LIBRARY_CLI = "jive-library";
 const BUILT_PACKAGE_JSON = "dist/base/package.json";
-/** The subpath a workforce imports a package's workflows from. */
+/** The subpath an organization imports a package's workflows from. */
 export const WORKFLOWS_EXPORT = "./workflows";
 
 const hookLayer = pipe(OSPlatformImpl.Layer, Layer.provideMerge(BunFileSystem.layer));

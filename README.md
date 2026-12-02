@@ -6,10 +6,9 @@ the diagram, validates it against what the package exports, and compiles both in
 `@jive-sh/workflow-platform`'s `Workflow.make`, whose result carries the graph the platform's Convex component runs and
 the steps its workers run.
 
-A workflow package's deploy only publishes it as a library. A workforce (`jive-abstract-agentic-workforce`), itself a
-Convex component, installs the platform's component once per workflow it runs and registers each workflow's
-definition, which it imports from `<package>/workflows`. An organization (`jive-abstract-organization`) is the Convex
-app that installs workforces. It also provides the implementations of the standard interfaces steps use, such as
+A workflow package's deploy only publishes it as a library. An organization (`jive-abstract-organization`), a Convex
+app, installs the platform's component once per workflow it runs and registers each workflow's definition, which it
+imports from `<package>/workflows`. It also provides the implementations of the standard interfaces steps use, such as
 saving files and running agents. So nothing a workflow package writes or this compiler generates names an
 implementation: a workflow's settings are only `{ task, endStates, budgets }`.
 

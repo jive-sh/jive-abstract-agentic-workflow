@@ -20,7 +20,7 @@ describe("compileWorkflowPackage", () => {
     expect(files.map((file) => file.path)).toEqual(["src/generated/sampleWorkflow.ts", "src/generated/workflows.ts"]);
   });
 
-  test("compiles each diagram into a workflow definition, and lists them for a workforce", async () => {
+  test("compiles each diagram into a workflow definition, and lists them for an organization", async () => {
     expect((await compileFixture()).map((file) => file.path)).toEqual([
       "src/generated/decompileGame.ts",
       "src/generated/fullByteCheckEveryDay.ts",

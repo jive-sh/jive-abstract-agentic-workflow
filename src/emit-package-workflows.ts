@@ -2,8 +2,8 @@ import { GENERATED_FOLDER, type GeneratedFile } from "./emit-workflow-definition
 import type { WorkflowGraph } from "./workflow-graph/graph";
 
 /**
- * The module a workforce installs a workflow package's workflows from. Each workflow runs in the platform's Convex
- * component, installed in the workforce app under the workflow's name, so the package itself ships only these
+ * The module an organization installs a workflow package's workflows from. Each workflow runs in the platform's Convex
+ * component, installed in the organization's app under the workflow's name, so the package itself ships only these
  * definitions and is published as a library.
  */
 export const PACKAGE_WORKFLOWS_MODULE = `${GENERATED_FOLDER}/workflows.ts`;
@@ -24,7 +24,7 @@ const subWorkflowsFirst = (graphs: ReadonlyArray<WorkflowGraph>): ReadonlyArray<
   return ordered;
 };
 
-/** Emits the list of every workflow the package's diagrams define, sub-workflows first, for a workforce to install. */
+/** Emits the list of every workflow the package's diagrams define, sub-workflows first, for an organization to install. */
 export const emitPackageWorkflows = (input: { readonly graphs: ReadonlyArray<WorkflowGraph> }): GeneratedFile => {
   const workflows = subWorkflowsFirst(input.graphs).map((graph) => graph.workflow.exportName);
   return {
