@@ -1,4 +1,4 @@
-# jive-agentic-sample-workflow
+# jive-agentic-workflow-sample
 
 An agentic workflow package that
 [`jive-abstract-agentic-workflow`](https://github.com/jive-sh/jive-abstract-agentic-workflow) compiles, builds and
@@ -9,4 +9,4 @@ and its settings `{ task, endStates, budgets }` in [`src/sample-workflow.ts`](sr
 `bun run compile` checks the diagram against that code and writes `src/generated/`, a call of
 `@jive-sh/workflow-platform`'s `Workflow.make` per diagram. Each `jive:cicd:*` script runs the abstract's
 `jive-agentic-workflow` CLI; a push to `main` with a new `version` publishes the package, and a workforce runs its
-workflows by importing `jive-agentic-sample-workflow/workflows`.
+workflows by importing `jive-agentic-workflow-sample/workflows`.

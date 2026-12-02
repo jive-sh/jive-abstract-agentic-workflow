@@ -1,6 +1,6 @@
 {
   "$schema": "./package.schema.json",
-  "name": "jive-agentic-sample-workflow",
+  "name": "jive-agentic-workflow-sample",
   "description": "An agentic workflow: its diagram is workflows/sample-workflow.bpmn and its steps are exported from src/index.ts.",
   "version": "0.1.0",
   "license": "MIT",
