@@ -55,9 +55,19 @@ export type LineTarget =
   | { readonly _tag: "Step"; readonly step: string }
   | { readonly _tag: "WorkflowEnd"; readonly endState: string };
 
+/**
+ * A cap on a line out of a step's end state, the platform's `LineLimit`: after a flow has travelled the line `times`
+ * times, the step's next end in that state leaves through `giveUp`, another of the step's end states, instead.
+ */
+export interface LineLimit {
+  readonly times: number;
+  readonly giveUp: string;
+}
+
 export interface WorkflowLine {
   readonly from: LineSource;
   readonly to: LineTarget;
+  readonly limit: Option.Option<LineLimit>;
   /** The diagram line of the element the line leads into. */
   readonly line: number;
 }

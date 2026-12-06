@@ -1,6 +1,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileWorkflowPackage } from "./compile-workflow-package";
 import { ModuleLoaderLive } from "./module-loader/impl";
@@ -101,6 +102,16 @@ describe("compileWorkflowPackage", () => {
     expect(contents).toContain("    supplyWindowsCalls,\n    runInTheBrowser,");
     expect(contents).toContain('    { from: { step: "findFunctions", endState: "found" }, to: { step: "matchAFunction" } },');
     expect(contents).toContain('    { from: { step: "matchAFunction", endState: "ended" }, to: { end: "every function behaves" } },');
+  });
+
+  test("compiles a capped loop into a line with a limit, the same as the generated files the typecheck checks against @jive-sh/workflow-platform", async () => {
+    const packageRoot = join(import.meta.dir, "fixtures/limited-loop");
+    const files = await Effect.runPromise(Effect.provide(compileWorkflowPackage({ packageRoot }), [BunServices.layer, ModuleLoaderLive]));
+    expect(files.map((file) => file.path)).toEqual(["src/generated/answerAComment.ts", "src/generated/workflows.ts"]);
+    for (const file of files) expect(file.contents).toBe(readFileSync(join(packageRoot, file.path), "utf8"));
+    expect(files[0]?.contents).toContain(
+      '    { from: { step: "checkReply", endState: "again" }, to: { step: "answer" }, limit: { times: 2, giveUp: "givenUp" } },',
+    );
   });
 
   test("compiles a timer with no fields: the platform creates its task from the task schema's defaults", async () => {

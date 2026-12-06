@@ -335,6 +335,107 @@ describe("validateWorkflowDiagram", () => {
   });
 });
 
+describe("a line limit", () => {
+  /** Match a function with `attributes` added to the sequence flow `flowId`. */
+  const withFlowAttributes = (source: string, flowId: string, attributes: string) => {
+    const opening = `<bpmn:sequenceFlow id="${flowId}" `;
+    const start = source.indexOf(opening);
+    const end = source.indexOf(" />", start);
+    expect(start).toBeGreaterThan(-1);
+    return `${source.slice(0, end)} ${attributes}${source.slice(end)}`;
+  };
+  const limited = (flowId: string, attributes: string) => withFlowAttributes(MATCH_A_FUNCTION, flowId, attributes);
+
+  test("caps Learn from blocked's loop back to Decompile, into the graph and the emitted line", async () => {
+    const source = limited("foundSomethingNew", 'jive:limit="3" jive:giveUp="nothing new"');
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    const graph = Result.isSuccess(validated) ? validated.success : undefined;
+    const lineOf = (endState: string) =>
+      graph?.lines.find((line) => line.from._tag === "StepEnd" && line.from.step === "learnFromBlocked" && line.from.endState === endState);
+    expect(lineOf("found something new")?.limit).toEqual(Option.some({ times: 3, giveUp: "nothing new" }));
+    expect(lineOf("nothing new")?.limit).toEqual(Option.none());
+    const emitted = graph === undefined ? "" : emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    expect(emitted).toContain(
+      '    { from: { step: "learnFromBlocked", endState: "found something new" }, to: { step: "decompile" }, limit: { times: 3, giveUp: "nothing new" } },',
+    );
+    expect(emitted).toContain('    { from: { step: "learnFromBlocked", endState: "nothing new" }, to: { end: "no progress" } },');
+  });
+
+  test("names the file, the line and the flow of each problem", async () => {
+    const source = limited("foundSomethingNew", 'jive:limit="3"');
+    const line = source.split("\n").findIndex((text) => text.includes('<bpmn:sequenceFlow id="foundSomethingNew"')) + 1;
+    expect((await validate(source)).map(formatDiagnostic)).toEqual([
+      `match-a-function.bpmn:${line} (foundSomethingNew): jive:limit caps how many times a flow travels this line and jive:giveUp names the end state it leaves through after that, so a flow has both or neither`,
+    ]);
+  });
+
+  test.each([
+    { name: "jive:limit without jive:giveUp", attributes: 'jive:limit="3"' },
+    { name: "jive:giveUp without jive:limit", attributes: 'jive:giveUp="nothing new"' },
+  ])("fails on $name", async ({ attributes }) => {
+    expect(await problemsOf(limited("foundSomethingNew", attributes))).toEqual([
+      "foundSomethingNew: jive:limit caps how many times a flow travels this line and jive:giveUp names the end state it leaves through after that, so a flow has both or neither",
+    ]);
+  });
+
+  test.each([
+    { name: "out of a start event", flowId: "toBackInLine" },
+    { name: "out of a gateway that only joins flows", flowId: "toDecompile" },
+    { name: "from a step into its decision", flowId: "toDecompileEnded" },
+  ])("fails on a limit on a flow $name, which isn't a step's end-state flow", async ({ flowId }) => {
+    expect(await problemsOf(limited(flowId, 'jive:limit="2" jive:giveUp="matched"'))).toEqual([
+      `${flowId}: jive:limit caps a line out of a step's end state, so only a flow out of a step's decision (jive:ends) or out of a step with one end state has it`,
+    ]);
+  });
+
+  test.each([
+    { name: "zero", times: "0" },
+    { name: "a fraction", times: "1.5" },
+    { name: "negative", times: "-1" },
+    { name: "a word", times: "two" },
+    { name: "empty", times: "" },
+  ])("fails on a limit that is $name", async ({ times }) => {
+    expect(await problemsOf(limited("foundSomethingNew", `jive:limit="${times}" jive:giveUp="nothing new"`))).toEqual([
+      `foundSomethingNew: jive:limit="${times}" isn't a number of travels: it is a whole number, at least 1`,
+    ]);
+  });
+
+  test("fails on giving up through an end state the step doesn't declare", async () => {
+    expect(await problemsOf(limited("foundSomethingNew", 'jive:limit="3" jive:giveUp="gave up"'))).toEqual([
+      'foundSomethingNew: jive:giveUp names "gave up", which isn\'t an end state of step learnFromBlocked; it declares "nothing new", "found something new"',
+    ]);
+  });
+
+  test("fails on giving up through the flow's own end state, as the one flow of a step with one end state always would", async () => {
+    expect(await problemsOf(limited("foundSomethingNew", 'jive:limit="3" jive:giveUp="found something new"'))).toEqual([
+      'foundSomethingNew: jive:giveUp names "found something new", the end state this flow leaves on; a flow past its limit leaves through another of step learnFromBlocked\'s end states',
+    ]);
+    expect(await problemsOf(limited("toBuild", 'jive:limit="1" jive:giveUp="fitted"'))).toEqual([
+      'toBuild: jive:giveUp names "fitted", the end state this flow leaves on; a flow past its limit leaves through another of step fitTheSource\'s end states',
+    ]);
+  });
+
+  test("fails on giving up through an end state whose own flow is limited too", async () => {
+    const both = withFlowAttributes(limited("foundSomethingNew", 'jive:limit="3" jive:giveUp="nothing new"'), "nothingNew", 'jive:limit="1" jive:giveUp="found something new"');
+    expect(await problemsOf(both)).toEqual([
+      'nothingNew: jive:giveUp names "found something new", whose own flow foundSomethingNew has a jive:limit too; a flow past its limit gives up through an end state whose flow has none',
+      'foundSomethingNew: jive:giveUp names "nothing new", whose own flow nothingNew has a jive:limit too; a flow past its limit gives up through an end state whose flow has none',
+    ]);
+  });
+
+  test("fails on giving up through a sub-workflow end state that one of its change events resumes", async () => {
+    const resumingDecompile = { ...fixtureIndex.decompile, graph: { name: "decompile", events: [{ kind: "change", resumes: "no progress" }] } };
+    const withResume: PackageDefinitions = { ...definitions, indexExports: new Map([...definitions.indexExports, ["decompile", decodeExportedValue(resumingDecompile)]]) };
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source: limited("matched", 'jive:limit="2" jive:giveUp="no progress"') }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions: withResume });
+    const problems = Result.isFailure(validated) ? validated.failure.map((diagnostic) => `${diagnostic.element}: ${diagnostic.message}`) : [];
+    expect(problems).toContain(
+      'matched: jive:giveUp names "no progress", which isn\'t an end of step decompile: one of its workflow\'s change events resumes it, so no line leaves it',
+    );
+  });
+});
+
 describe("a workflow's resources", () => {
   const source = { provider: "git-host", type: "repository" };
   /** Match a function, with its settings declaring `declares` and its agent step using `uses`. */

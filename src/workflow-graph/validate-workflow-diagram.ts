@@ -4,6 +4,7 @@ import type { ExportedValue, PackageDefinitions } from "../definitions/definitio
 import type { Diagnostic } from "../diagnostic";
 import {
   EACH_STEP_END_STATE,
+  type LineLimit,
   type LineTarget,
   MILLISECONDS_PER,
   type WorkflowEvent,
@@ -379,12 +380,71 @@ export const validateWorkflowDiagram = (input: {
     }
   };
 
+  /**
+   * Whether a flow is the line out of a step's end state: a flow out of a step's decision, or the one flow out of a step
+   * with one end state. A flow out of a step the validator couldn't resolve counts as one, since that step is reported.
+   */
+  const leavesAStepEndState = (flow: DiagramFlow): boolean => {
+    const source = nodesById.get(flow.sourceId);
+    if (source?._tag === "ExclusiveGateway") return Option.isSome(source.ends);
+    if (source?._tag !== "Activity") return false;
+    const target = nodesById.get(flow.targetId);
+    if (target?._tag === "ExclusiveGateway" && Option.isSome(target.ends)) return false;
+    const step = stepsByNode.get(source.id);
+    return step === undefined || step.endStates.length === 1;
+  };
+
+  for (const flow of diagram.flows) {
+    if (Option.isNone(flow.limit) && Option.isNone(flow.giveUp)) continue;
+    if (Option.isNone(flow.limit) || Option.isNone(flow.giveUp)) {
+      report(flow, "jive:limit caps how many times a flow travels this line and jive:giveUp names the end state it leaves through after that, so a flow has both or neither");
+      continue;
+    }
+    if (!leavesAStepEndState(flow)) {
+      report(flow, "jive:limit caps a line out of a step's end state, so only a flow out of a step's decision (jive:ends) or out of a step with one end state has it");
+    }
+  }
+
+  /**
+   * The limit on the flow out of `endState` of `step`, checked against the step's other end states and the flows out of
+   * them, `flowsOfStep`. None when the flow has no limit, or a problem with it is reported.
+   */
+  const limitOf = (input: {
+    readonly step: WorkflowStep;
+    readonly endState: string;
+    readonly flow: DiagramFlow;
+    readonly flowsOfStep: ReadonlyMap<string, DiagramFlow>;
+  }): Option.Option<LineLimit> => {
+    const { step, endState, flow } = input;
+    if (Option.isNone(flow.limit) || Option.isNone(flow.giveUp)) return Option.none();
+    const timesText = flow.limit.value;
+    const giveUp = flow.giveUp.value;
+    const problems: Array<string> = [];
+    if (!/^[0-9]+$/.test(timesText) || Number(timesText) < 1) {
+      problems.push(`jive:limit="${timesText}" isn't a number of travels: it is a whole number, at least 1`);
+    }
+    if (giveUp === endState) {
+      problems.push(`jive:giveUp names "${giveUp}", the end state this flow leaves on; a flow past its limit leaves through another of step ${step.exportName}'s end states`);
+    } else if (step.kind === "workflow" && step.resumedEndStates.includes(giveUp)) {
+      problems.push(`jive:giveUp names "${giveUp}", which isn't an end of step ${step.exportName}: one of its workflow's change events resumes it, so no line leaves it`);
+    } else if (!step.endStates.includes(giveUp)) {
+      problems.push(`jive:giveUp names "${giveUp}", which isn't an end state of step ${step.exportName}; it declares ${list(step.endStates)}`);
+    } else {
+      const giveUpFlow = input.flowsOfStep.get(giveUp);
+      if (giveUpFlow !== undefined && Option.isSome(giveUpFlow.limit)) {
+        problems.push(`jive:giveUp names "${giveUp}", whose own flow ${giveUpFlow.id} has a jive:limit too; a flow past its limit gives up through an end state whose flow has none`);
+      }
+    }
+    for (const problem of problems) report(flow, problem);
+    return problems.length > 0 ? Option.none() : Option.some({ times: Number(timesText), giveUp });
+  };
+
   const lines: Array<WorkflowLine> = [];
-  const connect = (input: { readonly from: WorkflowLine["from"]; readonly flow: DiagramFlow }) =>
+  const connect = (input: { readonly from: WorkflowLine["from"]; readonly flow: DiagramFlow; readonly limit: Option.Option<LineLimit> }) =>
     Option.match(targetOf(input.flow), {
       onNone: () => undefined,
       onSome: (to) => {
-        lines.push({ from: input.from, to, line: nodesById.get(input.flow.targetId)?.line ?? input.flow.line });
+        lines.push({ from: input.from, to, limit: input.limit, line: nodesById.get(input.flow.targetId)?.line ?? input.flow.line });
       },
     });
 
@@ -397,7 +457,7 @@ export const validateWorkflowDiagram = (input: {
       report(node, `a start event has one flow out; this one has ${flows.length}`);
       continue;
     }
-    connect({ from: { _tag: "Event", event: event.id }, flow });
+    connect({ from: { _tag: "Event", event: event.id }, flow, limit: Option.none() });
   }
 
   for (const [nodeId, step] of stepsByNode) {
@@ -430,7 +490,10 @@ export const validateWorkflowDiagram = (input: {
           continue;
         }
         covered.set(endState, branch);
-        connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow: branch });
+      }
+      for (const [endState, branch] of covered) {
+        const limit = limitOf({ step, endState, flow: branch, flowsOfStep: covered });
+        connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow: branch, limit });
       }
       for (const endState of step.endStates) {
         if (!covered.has(endState)) {
@@ -452,7 +515,8 @@ export const validateWorkflowDiagram = (input: {
       report(node, `end states ${list(step.endStates)} of step ${step.exportName} have nowhere to go: a step with more than one end state leads into an exclusive gateway with jive:ends="${step.exportName}", with a flow named by each`);
       continue;
     }
-    connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow: only });
+    const limit = limitOf({ step, endState, flow: only, flowsOfStep: new Map([[endState, only]]) });
+    connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow: only, limit });
   }
 
   for (const node of diagram.nodes) {

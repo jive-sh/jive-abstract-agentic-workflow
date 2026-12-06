@@ -1,5 +1,5 @@
 import { Option } from "effect";
-import type { LineSource, LineTarget, WorkflowEvent, WorkflowGraph, WorkflowStep } from "./workflow-graph/graph";
+import type { LineSource, LineTarget, WorkflowEvent, WorkflowGraph, WorkflowLine, WorkflowStep } from "./workflow-graph/graph";
 
 /** A file the compiler writes into the workflow package, at a path relative to the package root. */
 export interface GeneratedFile {
@@ -55,6 +55,12 @@ const sourceLiteral = (from: LineSource): string =>
   from._tag === "Event" ? `{ event: ${literal(from.event)} }` : `{ step: ${literal(from.step)}, endState: ${literal(from.endState)} }`;
 const targetLiteral = (to: LineTarget): string =>
   to._tag === "Step" ? `{ step: ${literal(to.step)} }` : `{ end: ${literal(to.endState)} }`;
+const lineLiteral = (line: WorkflowLine): string =>
+  Option.match(line.limit, {
+    onNone: () => `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)} }`,
+    onSome: (limit) =>
+      `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)}, limit: { times: ${limit.times}, giveUp: ${literal(limit.giveUp)} } }`,
+  });
 
 /**
  * Emits one workflow as a call of the platform's `Workflow.make`: its settings (task schema, end states, budgets, file
@@ -87,7 +93,7 @@ export const emitWorkflowDefinition = (input: {
     ...graph.steps.map((step) => `    ${stepLiteral(step)},`),
     "  }),",
     "  lines: [",
-    ...graph.lines.map((line) => `    { from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)} },`),
+    ...graph.lines.map((line) => `    ${lineLiteral(line)},`),
     "  ],",
     "});",
     "",

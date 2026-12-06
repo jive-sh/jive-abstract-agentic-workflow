@@ -32,6 +32,8 @@ const ModdleElement = Schema.Struct({
   collectWhen: OptionalString,
   ends: OptionalString,
   end: OptionalString,
+  limit: OptionalString,
+  giveUp: OptionalString,
   sourceRef: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
   targetRef: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
   eventDefinitions: Schema.optionalKey(
@@ -192,7 +194,13 @@ export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (i
     const element = decoded.success;
     if (element.$type === "bpmn:SequenceFlow") {
       if (element.sourceRef !== undefined && element.targetRef !== undefined) {
-        flows.push({ ...locate(element), sourceId: element.sourceRef.id, targetId: element.targetRef.id });
+        flows.push({
+          ...locate(element),
+          sourceId: element.sourceRef.id,
+          targetId: element.targetRef.id,
+          limit: Option.fromUndefinedOr(element.limit),
+          giveUp: Option.fromUndefinedOr(element.giveUp),
+        });
       } else {
         report({ line: locate(element).line, element: element.id, message: "this sequence flow has no sourceRef or targetRef" });
       }

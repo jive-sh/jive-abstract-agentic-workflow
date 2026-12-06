@@ -63,4 +63,7 @@ export type DiagramNode =
 export interface DiagramFlow extends Located {
   readonly sourceId: string;
   readonly targetId: string;
+  /** On a flow out of a step's end state: how many times a flow may travel it (`jive:limit`), then the end state it leaves through instead (`jive:giveUp`). */
+  readonly limit: Option.Option<string>;
+  readonly giveUp: Option.Option<string>;
 }

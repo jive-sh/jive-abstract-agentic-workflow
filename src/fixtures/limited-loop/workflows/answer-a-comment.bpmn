@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A verifier with a capped loop: Check reply sends a draft back to Answer at most twice, then gives up as givenUp. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:jive="https://jive.sh/schema/workflow/1"
+                  id="answerACommentDefinitions" targetNamespace="https://jive.sh/workflows">
+  <bpmn:message id="commentTaskMessage" name="comment task" />
+  <bpmn:process id="answerAComment" name="Answer a comment" isExecutable="true" jive:export="answerAComment" jive:module="./src/answer-a-comment.ts">
+    <bpmn:startEvent id="commentArrives" name="a comment arrives" jive:kind="task" jive:schema="commentTask">
+      <bpmn:outgoing>toAnswer</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="commentTaskMessage" />
+    </bpmn:startEvent>
+    <bpmn:task id="answer" name="Answer" jive:kind="agent" jive:export="answer">
+      <bpmn:incoming>toAnswer</bpmn:incoming>
+      <bpmn:incoming>again</bpmn:incoming>
+      <bpmn:outgoing>toCheckReply</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:serviceTask id="checkReply" name="Check reply" jive:kind="code" jive:export="checkReply">
+      <bpmn:incoming>toCheckReply</bpmn:incoming>
+      <bpmn:outgoing>toChecked</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="checked" name="checked?" jive:ends="checkReply">
+      <bpmn:incoming>toChecked</bpmn:incoming>
+      <bpmn:outgoing>ok</bpmn:outgoing>
+      <bpmn:outgoing>again</bpmn:outgoing>
+      <bpmn:outgoing>givenUp</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="endAnswered" name="answered" jive:end="answered">
+      <bpmn:incoming>ok</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="endUnanswered" name="unanswered" jive:end="unanswered">
+      <bpmn:incoming>givenUp</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="toAnswer" sourceRef="commentArrives" targetRef="answer" />
+    <bpmn:sequenceFlow id="toCheckReply" sourceRef="answer" targetRef="checkReply" />
+    <bpmn:sequenceFlow id="toChecked" sourceRef="checkReply" targetRef="checked" />
+    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checked" targetRef="endAnswered" />
+    <bpmn:sequenceFlow id="again" name="again" sourceRef="checked" targetRef="answer" jive:limit="2" jive:giveUp="givenUp" />
+    <bpmn:sequenceFlow id="givenUp" name="givenUp" sourceRef="checked" targetRef="endUnanswered" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -18,5 +18,6 @@ export const jiveModdleExtension = {
     { name: "Activity", extends: ["bpmn:Activity"], properties: [attribute("kind"), attribute("export"), attribute("each"), attribute("returns"), attribute("collect"), attribute("collectWhen")] },
     { name: "ExclusiveGateway", extends: ["bpmn:ExclusiveGateway"], properties: [attribute("ends")] },
     { name: "EndEvent", extends: ["bpmn:EndEvent"], properties: [attribute("end")] },
+    { name: "SequenceFlow", extends: ["bpmn:SequenceFlow"], properties: [attribute("limit"), attribute("giveUp")] },
   ],
 };
