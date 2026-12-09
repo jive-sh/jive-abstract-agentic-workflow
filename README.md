@@ -29,6 +29,7 @@ src/generated/workflows.ts           written by the compiler: every workflow of 
 Its six `jive:cicd:*` scripts run this package's CLI, `jive-agentic-workflow cicd <hook>`. Each hook is
 jive-abstract-library's, and the build adds two steps around it: compiling `workflows/*.bpmn` into `src/generated/`
 first, and then exporting `src/generated/workflows.ts` from the built package as `<package>/workflows`.
+Every generated definition carries the name, version and GitHub repository from the package manifest so an organization can record its source at registration.
 `jive-agentic-workflow compile` runs the first step alone. `jive create agentic workflow` renders the sample package at
 `src/template/` and asks for three names: `packageName` (`jive-agentic-workflow-<name>`), `workflowFileName` (the diagram's
 and settings module's file name, `match-a-function`) and `workflowName` (the export, `matchAFunction`).

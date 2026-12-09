@@ -6,6 +6,7 @@ import { answerAComment as settings } from "../answer-a-comment";
 export const answerAComment = Workflow.make({
   name: "answerAComment",
   ...settings,
+  package: {"name":"limited-loop-fixture","version":"0.1.0"},
   events: {
     "task": { kind: "task" },
   },

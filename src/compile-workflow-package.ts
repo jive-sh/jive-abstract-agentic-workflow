@@ -1,4 +1,4 @@
-import { Data, Effect, FileSystem, Option, Path, Result } from "effect";
+import { Data, Effect, FileSystem, Option, Path, Result, Schema } from "effect";
 import { emitPackageWorkflows } from "./emit-package-workflows";
 import { emitWorkflowDefinition, type GeneratedFile } from "./emit-workflow-definition";
 import { decodeExportedValue, type ModuleExports, type PackageDefinitions } from "./definitions/definitions";
@@ -8,6 +8,7 @@ import type { Diagnostic } from "./diagnostic";
 import { ModuleLoader } from "./module-loader/interface";
 import type { WorkflowGraph } from "./workflow-graph/graph";
 import { validateWorkflowDiagram } from "./workflow-graph/validate-workflow-diagram";
+import { WorkflowManifest, workflowPackageOf } from "./workflow-package";
 
 /** Where a workflow package keeps its diagrams, and the module its steps are exported from. Relative to its root. */
 export const WORKFLOWS_FOLDER = "workflows";
@@ -47,6 +48,10 @@ const workflowOf = (diagram: WorkflowDiagram) =>
 export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(function* (input: { readonly packageRoot: string }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const manifest = yield* fileSystem.readFileString(path.join(input.packageRoot, "package.json")).pipe(
+    Effect.flatMap(Schema.decodeEffect(WorkflowManifest)),
+  );
+  const sourcePackage = workflowPackageOf(manifest);
   const workflowsFolder = path.join(input.packageRoot, WORKFLOWS_FOLDER);
   const diagramFiles = (yield* fileSystem.readDirectory(workflowsFolder)).filter((name) => name.endsWith(".bpmn")).sort();
   const parsed = yield* Effect.forEach(diagramFiles, (name) =>
@@ -98,7 +103,7 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
   }
   if (diagnostics.length > 0) return yield* new WorkflowContractInvalid({ diagnostics });
   const files: ReadonlyArray<GeneratedFile> = [
-    ...graphs.map((graph) => emitWorkflowDefinition({ graph, indexModulePath: INDEX_MODULE })),
+    ...graphs.map((graph) => emitWorkflowDefinition({ graph, indexModulePath: INDEX_MODULE, sourcePackage })),
     emitPackageWorkflows({ graphs }),
   ];
   return files;

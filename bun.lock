@@ -11,7 +11,7 @@
         "jive-abstract-library": "0.17.0",
       },
       "devDependencies": {
-        "@jive-sh/workflow-platform": "1.9.1",
+        "@jive-sh/workflow-platform": "1.16.0",
         "@types/bun": "^1.4.5",
         "convex": "^1.51.1",
         "effect": "4.1.7",
@@ -80,7 +80,7 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.27.0", "", { "os": "win32", "cpu": "x64" }, "sha512-aIitBcjQeyOhMTImhLZmtxfdOcuNRpwlPNmlFKPcHQYPhEssw75Cl1TSXJXpMkzaua9FUetx/4OQKq7eJul5Cg=="],
 
-    "@jive-sh/workflow-platform": ["@jive-sh/workflow-platform@1.9.1", "", { "peerDependencies": { "bpmn-js": "^18.33.1", "bpmn-moddle": "^10.3.1", "convex": "^1.51.0", "diagram-js": "^15.30.1", "effect": "^4.1.7", "elkjs": "^0.12.2", "tiny-svg": "^4.1.4" }, "optionalPeers": ["bpmn-js", "bpmn-moddle", "diagram-js", "elkjs", "tiny-svg"] }, "sha512-s9aCuCdYU+lh4CiRz4jgHZ/zPtnyBu3Ct1z1cmwVK2oXYaErfQ0wf5p26mfZr/ZtFTCSk/PaN+7XNDwCcM/cOA=="],
+    "@jive-sh/workflow-platform": ["@jive-sh/workflow-platform@1.16.0", "", { "peerDependencies": { "bpmn-js": "^18.33.1", "bpmn-moddle": "^10.3.1", "convex": "^1.51.0", "diagram-js": "^15.30.1", "effect": "^4.1.7", "elkjs": "^0.12.2", "tiny-svg": "^4.1.4" }, "optionalPeers": ["bpmn-js", "bpmn-moddle", "diagram-js", "elkjs", "tiny-svg"] }, "sha512-noQfvHttuz8zYuwnGrtOaWS/9kC0W9ZSsJw5rs0hH6DS6kIo4P7IhUkVXyAmC9cOCwzeArZWTBQEsIz83CjAiQ=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 

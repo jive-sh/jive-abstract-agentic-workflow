@@ -1,4 +1,5 @@
 import { Option } from "effect";
+import type { workflowPackageOf } from "./workflow-package";
 import type { LineSource, LineTarget, WorkflowEvent, WorkflowGraph, WorkflowLine, WorkflowStep } from "./workflow-graph/graph";
 
 /** A file the compiler writes into the workflow package, at a path relative to the package root. */
@@ -71,6 +72,7 @@ const lineLiteral = (line: WorkflowLine): string =>
 export const emitWorkflowDefinition = (input: {
   readonly graph: WorkflowGraph;
   readonly indexModulePath: string;
+  readonly sourcePackage?: ReturnType<typeof workflowPackageOf>;
 }): GeneratedFile => {
   const { graph } = input;
   const exportName = graph.workflow.exportName;
@@ -86,6 +88,7 @@ export const emitWorkflowDefinition = (input: {
     `export const ${exportName} = Workflow.make({`,
     `  name: ${literal(exportName)},`,
     "  ...settings,",
+    ...(input.sourcePackage === undefined ? [] : [`  package: ${literal(input.sourcePackage)},`]),
     "  events: {",
     ...graph.events.map((event) => `    ${literal(event.id)}: ${eventLiteral(event)},`),
     "  },",

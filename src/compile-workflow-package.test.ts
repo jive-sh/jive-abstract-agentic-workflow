@@ -58,6 +58,7 @@ describe("compileWorkflowPackage", () => {
         "export const matchAFunction = Workflow.make({",
         '  name: "matchAFunction",',
         "  ...settings,",
+        '  package: {"name":"decomp-workflows-fixture","version":"0.1.0","repository":"https://github.com/example/workflows"},',
         "  events: {",
         '    "task": { kind: "task" },',
         "  },",
