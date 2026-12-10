@@ -1,5 +1,5 @@
 export { compileWorkflowPackage, INDEX_MODULE, WORKFLOWS_FOLDER, WorkflowContractInvalid, writeGeneratedFiles } from "./compile-workflow-package";
-export { emitPackageWorkflows, PACKAGE_WORKFLOWS_MODULE } from "./emit-package-workflows";
+export { emitPackageWorkflowNames, emitPackageWorkflows, PACKAGE_WORKFLOW_NAMES_MODULE, PACKAGE_WORKFLOWS_MODULE } from "./emit-package-workflows";
 export { emitWorkflowDefinition, GENERATED_FOLDER, type GeneratedFile } from "./emit-workflow-definition";
 export {
   decodeExportedValue,

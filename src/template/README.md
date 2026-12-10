@@ -9,4 +9,5 @@ and its settings `{ task, endStates, budgets }` in [`src/sample-workflow.ts`](sr
 `bun run compile` checks the diagram against that code and writes `src/generated/`, a call of
 `@jive-sh/workflow-platform`'s `Workflow.make` per diagram. Each `jive:cicd:*` script runs the abstract's
 `jive-agentic-workflow` CLI; a push to `main` with a new `version` publishes the package, and an organization runs its
-workflows by importing `jive-agentic-workflow-sample/workflows`.
+workflows by importing `jive-agentic-workflow-sample/workflows`. The organization's `convex.config.ts` installs one
+component per workflow by the names `jive-agentic-workflow-sample/workflow-names` lists, a module that imports nothing.

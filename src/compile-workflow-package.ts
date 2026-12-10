@@ -1,5 +1,5 @@
 import { Data, Effect, FileSystem, Option, Path, Result, Schema } from "effect";
-import { emitPackageWorkflows } from "./emit-package-workflows";
+import { emitPackageWorkflowNames, emitPackageWorkflows } from "./emit-package-workflows";
 import { emitWorkflowDefinition, type GeneratedFile } from "./emit-workflow-definition";
 import { decodeExportedValue, type ModuleExports, type PackageDefinitions } from "./definitions/definitions";
 import { readWorkflowDiagram } from "./bpmn/read-workflow-diagram";
@@ -42,16 +42,20 @@ const workflowOf = (diagram: WorkflowDiagram) =>
 
 /**
  * Compiles every BPMN diagram in a workflow package's `workflows/` folder: reads it, validates it against the definitions
- * the package exports, and returns one generated workflow definition per diagram. Fails with every diagnostic of every diagram when any
- * check fails, and then returns no files.
+ * the package exports, and returns one generated workflow definition per diagram, the module listing them and the module
+ * of their names. Fails with every diagnostic of every diagram when any check fails, and then returns no files.
  */
-export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(function* (input: { readonly packageRoot: string }) {
+export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(function* (input: {
+  readonly packageRoot: string;
+  /** The `remote.origin.url` of the git repository the package is built in: the repository its definitions name when its manifest names none. */
+  readonly maybeGitRemoteUrl: Option.Option<string>;
+}) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const manifest = yield* fileSystem.readFileString(path.join(input.packageRoot, "package.json")).pipe(
     Effect.flatMap(Schema.decodeEffect(WorkflowManifest)),
   );
-  const sourcePackage = workflowPackageOf(manifest);
+  const sourcePackage = workflowPackageOf({ manifest, maybeGitRemoteUrl: input.maybeGitRemoteUrl });
   const workflowsFolder = path.join(input.packageRoot, WORKFLOWS_FOLDER);
   const diagramFiles = (yield* fileSystem.readDirectory(workflowsFolder)).filter((name) => name.endsWith(".bpmn")).sort();
   const parsed = yield* Effect.forEach(diagramFiles, (name) =>
@@ -105,6 +109,7 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
   const files: ReadonlyArray<GeneratedFile> = [
     ...graphs.map((graph) => emitWorkflowDefinition({ graph, indexModulePath: INDEX_MODULE, sourcePackage })),
     emitPackageWorkflows({ graphs }),
+    emitPackageWorkflowNames({ graphs }),
   ];
   return files;
 });

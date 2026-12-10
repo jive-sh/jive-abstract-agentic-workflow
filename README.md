@@ -8,8 +8,10 @@ the steps its workers run.
 
 A workflow package's deploy only publishes it as a library. An organization (`jive-abstract-organization`), a Convex
 app, installs the platform's component once per workflow it runs and registers each workflow's definition, which it
-imports from `<package>/workflows`. It also provides the implementations of the standard interfaces steps use, such as
-saving files and running agents. So nothing a workflow package writes or this compiler generates names an
+imports from `<package>/workflows`. Its `convex.config.ts` installs those components by the workflows' names alone,
+which it imports from `<package>/workflow-names`, a module that imports nothing. Convex evaluates that config within
+one second on every push, and the definitions would load every step's code into it. The organization also provides
+the implementations of the standard interfaces steps use, such as saving files and running agents. So nothing a workflow package writes or this compiler generates names an
 implementation: a workflow's settings are only `{ task, endStates, budgets }`.
 
 Status: a working draft. The reader, the validator and the compiler work and are tested, and the code generated for
@@ -24,12 +26,18 @@ src/match-a-function.ts              exports matchAFunction: { task, endStates, 
 src/index.ts                         exports the steps, task schemas and other packages' workflows the diagrams bind to
 src/generated/matchAFunction.ts      written by the compiler: Workflow.make({ name, ...settings, events, steps, lines })
 src/generated/workflows.ts           written by the compiler: every workflow of the package, sub-workflows first
+src/generated/workflow-names.ts      written by the compiler: each of those workflows' names, in the same order, importing nothing
 ```
 
 Its six `jive:cicd:*` scripts run this package's CLI, `jive-agentic-workflow cicd <hook>`. Each hook is
 jive-abstract-library's, and the build adds two steps around it: compiling `workflows/*.bpmn` into `src/generated/`
-first, and then exporting `src/generated/workflows.ts` from the built package as `<package>/workflows`.
-Every generated definition carries the name, version and GitHub repository from the package manifest so an organization can record its source at registration.
+first, and then exporting `src/generated/workflows.ts` from the built package as `<package>/workflows` and
+`src/generated/workflow-names.ts` as `<package>/workflow-names` (0.5.0). A package built before 0.5.0 has no
+`<package>/workflow-names`, and jive-abstract-organization's Add workflow (0.23.0) refuses it until it is rebuilt.
+Every generated definition carries the package's name and version from its manifest, and its GitHub repository, so an
+organization can record its source at registration. The repository is the one the manifest's `repository` names or,
+when it names none, the git remote the build runs in (0.5.0). jive-abstract-library refuses `repository` in a source
+manifest and publishes it from that same remote, so a package built before 0.5.0 carries no repository.
 `jive-agentic-workflow compile` runs the first step alone. `jive create agentic workflow` renders the sample package at
 `src/template/` and asks for three names: `packageName` (`jive-agentic-workflow-<name>`), `workflowFileName` (the diagram's
 and settings module's file name, `match-a-function`) and `workflowName` (the export, `matchAFunction`).
@@ -91,13 +99,14 @@ import { BunServices } from "@effect/platform-bun";
 import { compileWorkflowPackage, ModuleLoaderLive, writeGeneratedFiles } from "jive-abstract-agentic-workflow";
 
 const program = Effect.gen(function* () {
-  const files = yield* compileWorkflowPackage({ packageRoot });
+  const files = yield* compileWorkflowPackage({ packageRoot, maybeGitRemoteUrl: Option.some("https://github.com/acme/acme-workflows.git") });
   yield* writeGeneratedFiles({ packageRoot, files });
 });
 ```
 
 `compileWorkflowPackage` loads the package's `src/index.ts` and each module a process names in `jive:module` in the running Bun process to
-read what they export. It fails with `WorkflowContractInvalid` carrying every diagnostic.
+read what they export. It fails with `WorkflowContractInvalid` carrying every diagnostic. `maybeGitRemoteUrl` is the
+repository the definitions name when the package's manifest names none; the build passes its git `remote.origin.url`.
 
 ## Developing
 
