@@ -26,6 +26,8 @@ const ModdleElement = Schema.Struct({
   resumes: OptionalString,
   key: OptionalString,
   leftAs: OptionalString,
+  turn: OptionalString,
+  documentation: Schema.optionalKey(Schema.Array(Schema.Struct({ text: OptionalString }))),
   each: OptionalString,
   returns: OptionalString,
   collect: OptionalString,
@@ -98,6 +100,7 @@ const nodeOf = (element: ModdleElement, located: { readonly id: string; readonly
         resumes: optional(element.resumes),
         key: optional(element.key),
         leftAs: optional(element.leftAs),
+        turn: optional(element.turn),
       });
     }
     case "bpmn:ExclusiveGateway":
@@ -211,9 +214,19 @@ export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (i
   }
 
   const process = first.element;
+  // Each documentation element's text, its lines' indentation dropped, so the XML's own layout never reaches the page.
+  const documentation = (process.documentation ?? [])
+    .map((each) => (each.text ?? "").split("\n").map((line) => line.trim()).join("\n").trim())
+    .filter((text) => text !== "")
+    .join("\n\n");
   const diagram: WorkflowDiagram = {
     file: input.file,
-    process: Option.some({ ...locate(process), exportName: Option.fromUndefinedOr(process.export), modulePath: Option.fromUndefinedOr(process.module) }),
+    process: Option.some({
+      ...locate(process),
+      exportName: Option.fromUndefinedOr(process.export),
+      modulePath: Option.fromUndefinedOr(process.module),
+      documentation: documentation === "" ? Option.none() : Option.some(documentation),
+    }),
     nodes,
     flows,
   };

@@ -11,12 +11,15 @@ export interface WorkflowGraph {
   readonly events: ReadonlyArray<WorkflowEvent>;
   readonly steps: ReadonlyArray<WorkflowStep>;
   readonly lines: ReadonlyArray<WorkflowLine>;
+  /** What the workflow does, from its process's `bpmn:documentation`: the platform graph's `description`. */
+  readonly description: Option.Option<string>;
 }
 
 export type WorkflowEvent =
   | { readonly kind: "task"; readonly id: string; readonly line: number }
   | { readonly kind: "change"; readonly id: string; readonly field: string; readonly resumes: Option.Option<string>; readonly line: number }
-  | { readonly kind: "timer"; readonly id: string; readonly everyMs: number; readonly line: number }
+  /** `turn` names the export of `src/index.ts` holding its turn task's fields; none makes the turn from the schema's defaults. */
+  | { readonly kind: "timer"; readonly id: string; readonly everyMs: number; readonly turn: Option.Option<string>; readonly line: number }
   | { readonly kind: "request"; readonly id: string; readonly line: number }
   /** One task per item of a declared list, which a sync step (`step.syncList`) keeps in step; its id is always "list". */
   | { readonly kind: "list"; readonly id: string; readonly key: string; readonly leftAs: string; readonly line: number };

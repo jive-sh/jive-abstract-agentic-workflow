@@ -58,7 +58,8 @@ export type ExportedValue =
   | { readonly _tag: "WorkflowSettings"; readonly endStates: ReadonlyArray<string>; readonly resources: ReadonlyArray<string>; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
   /** `endStates` are those a parent's step ends in; `resumedEndStates`, which a change event of its resumes, the step waits at. */
   | { readonly _tag: "BuiltWorkflow"; readonly endStates: ReadonlyArray<string>; readonly resumedEndStates: ReadonlyArray<string>; readonly task: TaskFields }
-  | { readonly _tag: "NotADefinition"; readonly reason: string };
+  /** Any other value, such as a timer's turn fields (`jive:turn`): kept as it is, with why it is no step, workflow or schema. */
+  | { readonly _tag: "NotADefinition"; readonly reason: string; readonly value: unknown };
 
 /** The exports a diagram can bind to: the package's `src/index.ts`, and each module a `!workflow` line names. */
 export interface PackageDefinitions {
@@ -112,5 +113,5 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
   if (Result.isSuccess(taskSchema)) return { _tag: "TaskSchema", fieldsSchema: taskSchema.success.fields, task: taskFieldsOf(taskSchema.success.fields) };
   const step = decodeRunnableStep(value);
   if (Result.isSuccess(step)) return { _tag: "RunnableStep", kind: step.success.kind, endStates: step.success.endStates, inputsSettledBy: step.success.inputsSettledBy ?? [], resources: step.success.access?.resources ?? [] };
-  return { _tag: "NotADefinition", reason: formatIssue(step.failure.issue) };
+  return { _tag: "NotADefinition", reason: formatIssue(step.failure.issue), value };
 };

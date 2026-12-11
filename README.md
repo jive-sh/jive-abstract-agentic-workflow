@@ -51,10 +51,10 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 
 | What | BPMN element | `jive` attributes |
 | --- | --- | --- |
-| The workflow | `bpmn:process` | `jive:export`, `jive:module`: the settings `{ task, endStates, budgets }` that module exports (a path from the package root). The workflow's name is `jive:export`. |
+| The workflow | `bpmn:process` | `jive:export`, `jive:module`: the settings `{ task, endStates, budgets }` that module exports (a path from the package root). The workflow's name is `jive:export`. Its `bpmn:documentation` child, when it has one, is the workflow's description (0.6.0): each line's indentation dropped, it becomes the generated `Workflow.make`'s `description`, which the workflow page shows at its top. |
 | A task arrives | message start event | `jive:kind="task"`, `jive:schema`: the task schema `src/index.ts` exports, which must be the one the settings use |
 | A field of the task changes | conditional start event | `jive:kind="change"`, `jive:field`; with `jive:resumes="<end state>"`, the change moves the task's flows waiting at that end state back onto the event's line |
-| A timer | timer start event with a `timeCycle` such as `R/P1D`, `R/PT6H`, `R/PT30M`, `R/PT30S` or `R/P1W`; each tick creates one task from the task schema's defaults, so every field has one | `jive:kind="timer"` |
+| A timer | timer start event with a `timeCycle` such as `R/P1D`, `R/PT6H`, `R/PT30M`, `R/PT30S` or `R/P1W`; each tick creates one turn task, from the object `jive:turn` names, else from the task schema's defaults | `jive:kind="timer"`; with `jive:turn` (0.6.0), an object `src/index.ts` exports holding the turn task's fields as stored, so a workflow whose other events bring tasks with required fields keeps them required. It must decode through the task schema with no field the schema lacks. |
 | A request | signal start event | `jive:kind="request"` |
 | An item of a declared list | message start event; a `step.syncList` step of the workflow keeps one task per item, naming the event `"list"` | `jive:kind="list"`, `jive:key` (the string field naming each item), `jive:leftAs` (the end state of a task whose item left the list) |
 | A code step | service task | `jive:kind="code"`, `jive:export` |
@@ -70,6 +70,9 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 
 A step with one end state has one flow out to the next element. A step with several leads into its decision.
 
+A diagram using `jive:turn` or `bpmn:documentation` generates a `Workflow.make` call with a timer's `fields` or a
+`description`, which `@jive-sh/workflow-platform` 2.1.0 and later take; the package it compiles needs that version.
+
 ## What fails
 
 Each problem is reported as `<file>:<line> (<element id>): <message>`, with the line the element is written on, and
@@ -83,7 +86,7 @@ every problem in every diagram is reported at once:
   no decision, or no flow leaves the step;
 - an unknown event, an event drawn as another start event than its kind's, a task schema that isn't the workflow's,
   an unknown or non-list field, a timer without a repeating `timeCycle`, or a timer-started workflow whose task has a
-  field without a default (`{}` doesn't decode through its schema);
+  field without a default and no `jive:turn` (`{}` doesn't decode through its schema), a `jive:turn` naming no exported object or an object that doesn't decode through the task schema, or `jive:turn` on a start event that isn't a timer;
 - a flow with `jive:limit` but no `jive:giveUp`, or the reverse; a limit on a flow that doesn't leave a step's decision or
   a step with one end state; a limit that isn't a whole number of at least 1; or a `jive:giveUp` that isn't one of that
   step's end states, is the end state the flow itself leaves on, or names an end state whose own flow has a limit too;

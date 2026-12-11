@@ -22,6 +22,8 @@ interface Located {
 export interface DiagramProcess extends Located {
   readonly exportName: Option.Option<string>;
   readonly modulePath: Option.Option<string>;
+  /** What the workflow does, from the process's `bpmn:documentation` elements; none when it has none. */
+  readonly documentation: Option.Option<string>;
 }
 
 export type StartEventDefinition = "message" | "conditional" | "timer" | "signal" | "none" | "other";
@@ -40,6 +42,8 @@ export type DiagramNode =
       /** For a list start event: the string field naming each item, and the end state of a task whose item left the list. */
       readonly key: Option.Option<string>;
       readonly leftAs: Option.Option<string>;
+      /** For a timer start event: the export of `src/index.ts` holding its turn task's fields, as stored. */
+      readonly turn: Option.Option<string>;
     })
   | (Located & {
       readonly _tag: "Activity";

@@ -288,8 +288,62 @@ describe("validateWorkflowDiagram", () => {
 
   test("fails on a timer-started workflow whose task has a field without a default", async () => {
     expect(await problemsOf(fullByteCheckWith('jive:module="./src/full-byte-check.ts"', 'jive:module="./src/no-defaults.ts"'))).toEqual([
-      "everyDay: a timer creates its task from the task schema's defaults, so every field needs one; decoding {} fails: Missing key\n  at [\"checkedBytes\"]",
+      "everyDay: a timer creates its task from the task schema's defaults, so every field needs one, or jive:turn names an export holding the turn task's fields; decoding {} fails: Missing key\n  at [\"checkedBytes\"]",
     ]);
+  });
+
+  /** The no-defaults workflow, whose timer names its turn's fields with `jive:turn`, and the index exports it may name. */
+  const withTurn = async (turn: string) => {
+    const source = fullByteCheckWith('jive:module="./src/full-byte-check.ts"', 'jive:module="./src/no-defaults.ts"').replace('jive:kind="timer"', `jive:kind="timer" jive:turn="${turn}"`);
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source }));
+    const indexExports = new Map([
+      ...definitions.indexExports,
+      ["dailyTurn", decodeExportedValue({ checkedBytes: 0 })],
+      ["misspeltTurn", decodeExportedValue({ checkedBites: 0 })],
+    ]);
+    return validateWorkflowDiagram({ diagram: read.diagram, definitions: { ...definitions, indexExports } });
+  };
+
+  test("a timer names its turn task's fields with jive:turn, so the task schema keeps its required fields, and the generated workflow passes them", async () => {
+    const validated = await withTurn("dailyTurn");
+    expect(Result.isSuccess(validated) ? validated.success.events : validated.failure).toMatchObject([{ kind: "timer", turn: Option.some("dailyTurn") }]);
+    const emitted = Result.isSuccess(validated) ? emitWorkflowDefinition({ graph: validated.success, indexModulePath: "./src/index.ts" }).contents : "";
+    expect(emitted).toContain('    "timer.1.day": { kind: "timer", everyMs: 86400000, fields: dailyTurn },');
+    expect(emitted).toContain('import { fullByteCheck, dailyTurn } from "../index";');
+  });
+
+  test.each([
+    { name: "an export that doesn't exist", turn: "noSuchTurn", problem: "everyDay: ./src/index.ts exports nothing named noSuchTurn, which jive:turn names as the timer's turn fields" },
+    { name: "an export that is a step", turn: "fullByteCheck", problem: "everyDay: jive:turn names fullByteCheck, which isn't an object of the turn task's fields" },
+    { name: "fields the task schema doesn't have", turn: "misspeltTurn", problem: "everyDay: the task schema can't make the timer's turn task from misspeltTurn" },
+  ])("fails on jive:turn naming $name", async ({ turn, problem }) => {
+    const validated = await withTurn(turn);
+    expect(Result.isFailure(validated) ? validated.failure.map((diagnostic) => `${diagnostic.element}: ${diagnostic.message}`).join("\n") : "").toContain(problem);
+  });
+
+  test("fails on jive:turn on a start event that isn't a timer", async () => {
+    expect(await problemsOf(matchAFunctionWith('jive:schema="functionTask"', 'jive:schema="functionTask" jive:turn="dailyTurn"'))).toEqual([
+      'functionArrives: jive:turn names the fields of the task a timer\'s turn starts, so only a jive:kind="timer" start event has it; this one is jive:kind="task"',
+    ]);
+  });
+
+  test("the process's bpmn:documentation is the workflow's description, its XML indentation dropped, and the generated workflow carries it", async () => {
+    const documented = FULL_BYTE_CHECK.replace(
+      '<bpmn:startEvent id="everyDay"',
+      "<bpmn:documentation>\n      Checks every byte of the program\n      once a day.\n    </bpmn:documentation>\n    <bpmn:startEvent id=\"everyDay\"",
+    );
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: documented }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    expect(Result.isSuccess(validated) ? validated.success.description : validated.failure).toEqual(Option.some("Checks every byte of the program\nonce a day."));
+    const emitted = Result.isSuccess(validated) ? emitWorkflowDefinition({ graph: validated.success, indexModulePath: "./src/index.ts" }).contents : "";
+    expect(emitted).toContain('  description: "Checks every byte of the program\\nonce a day.",');
+  });
+
+  test("a process with no bpmn:documentation has no description, and the generated workflow names none", async () => {
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: FULL_BYTE_CHECK }));
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    expect(Result.isSuccess(validated) ? validated.success.description : validated.failure).toEqual(Option.none());
+    expect(Result.isSuccess(validated) ? emitWorkflowDefinition({ graph: validated.success, indexModulePath: "./src/index.ts" }).contents : "description").not.toContain("description");
   });
 
   test("a timer start event repeats every so many seconds, as decomp-service's Conversion check does every thirty", async () => {

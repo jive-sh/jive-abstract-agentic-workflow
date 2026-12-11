@@ -231,6 +231,10 @@ export const validateWorkflowDiagram = (input: {
       report(node, `a jive:kind="${kind}" start event is a ${START_EVENT_OF_KIND[kind]} start event; this one is ${node.definition === "none" ? "a plain" : node.definition === "other" ? "another kind of" : `a ${node.definition}`} start event`);
       return Option.none();
     }
+    if (kind !== "timer" && Option.isSome(node.turn)) {
+      report(node, `jive:turn names the fields of the task a timer's turn starts, so only a jive:kind="timer" start event has it; this one is jive:kind="${kind}"`);
+      return Option.none();
+    }
     if (kind !== "change" && Option.isSome(node.resumes)) {
       report(node, `jive:resumes moves a task's waiting flows back when a field changes, so only a jive:kind="change" start event has it; this one is jive:kind="${kind}"`);
       return Option.none();
@@ -276,10 +280,28 @@ export const validateWorkflowDiagram = (input: {
           report(node, `a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M, R/PT30S or R/P1W; this one has ${Option.match(node.timeCycle, { onNone: () => "none", onSome: (text) => `"${text}"` })}`);
           return Option.none();
         }
-        if (Option.isSome(maybeWorkflow)) {
-          const fromDefaults = Schema.decodeUnknownResult(maybeWorkflow.value.fieldsSchema as Schema.Codec<unknown>)({});
-          if (Result.isFailure(fromDefaults)) {
-            report(node, `a timer creates its task from the task schema's defaults, so every field needs one; decoding {} fails: ${formatIssue(fromDefaults.failure.issue)}`);
+        const decodeTurn = (fields: unknown) =>
+          Option.map(maybeWorkflow, (workflow) => Schema.decodeUnknownResult(workflow.fieldsSchema as Schema.Codec<unknown>)(fields, { onExcessProperty: "error" }));
+        if (Option.isSome(node.turn)) {
+          const turnExport = node.turn.value;
+          const exported = definitions.indexExports.get(turnExport);
+          if (exported === undefined) {
+            report(node, `${definitions.indexModulePath} exports nothing named ${turnExport}, which jive:turn names as the timer's turn fields`);
+            return Option.none();
+          }
+          if (exported._tag !== "NotADefinition" || typeof exported.value !== "object" || exported.value === null || Array.isArray(exported.value)) {
+            report(node, `jive:turn names ${turnExport}, which isn't an object of the turn task's fields`);
+            return Option.none();
+          }
+          const fromTurn = decodeTurn(exported.value);
+          if (Option.isSome(fromTurn) && Result.isFailure(fromTurn.value)) {
+            report(node, `the task schema can't make the timer's turn task from ${turnExport}: ${formatIssue(fromTurn.value.failure.issue)}`);
+            return Option.none();
+          }
+        } else {
+          const fromDefaults = decodeTurn({});
+          if (Option.isSome(fromDefaults) && Result.isFailure(fromDefaults.value)) {
+            report(node, `a timer creates its task from the task schema's defaults, so every field needs one, or jive:turn names an export holding the turn task's fields; decoding {} fails: ${formatIssue(fromDefaults.value.failure.issue)}`);
             return Option.none();
           }
         }
@@ -293,6 +315,7 @@ export const validateWorkflowDiagram = (input: {
           kind: "timer",
           id: `timer.${period.count}.${period.unit}`,
           everyMs: period.count * MILLISECONDS_PER[period.unit],
+          turn: node.turn,
           line: node.line,
         });
       }
@@ -552,6 +575,7 @@ export const validateWorkflowDiagram = (input: {
     events: [...events.values()],
     steps: [...stepsByExport.values()].map(({ step }) => step),
     lines,
+    description: process.documentation,
   });
 };
 
