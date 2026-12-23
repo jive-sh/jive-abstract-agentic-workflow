@@ -27,6 +27,9 @@ const ModdleElement = Schema.Struct({
   key: OptionalString,
   leftAs: OptionalString,
   turn: OptionalString,
+  resource: OptionalString,
+  eventTypes: OptionalString,
+  guard: OptionalString,
   documentation: Schema.optionalKey(Schema.Array(Schema.Struct({ text: OptionalString }))),
   each: OptionalString,
   returns: OptionalString,
@@ -81,6 +84,14 @@ const lineOfId = (input: { readonly source: string; readonly id: string }): numb
   return index < 0 ? 1 : input.source.slice(0, index).split("\n").length;
 };
 
+const documentationOf = (element: ModdleElement) => {
+  const text = (element.documentation ?? [])
+    .map((each) => (each.text ?? "").split("\n").map((line) => line.trim()).join("\n").trim())
+    .filter((part) => part !== "")
+    .join("\n\n");
+  return text === "" ? Option.none() : Option.some(text);
+};
+
 const nodeOf = (element: ModdleElement, located: { readonly id: string; readonly line: number; readonly name: Option.Option<string> }): Option.Option<DiagramNode> => {
   const optional = Option.fromUndefinedOr;
   switch (element.$type) {
@@ -92,6 +103,8 @@ const nodeOf = (element: ModdleElement, located: { readonly id: string; readonly
       return Option.some({
         ...located,
         _tag: "StartEvent",
+        resource: optional(element.resource),
+        eventTypes: optional(element.eventTypes),
         definition,
         timeCycle: optional(first?.timeCycle?.body),
         kind: optional(element.kind),
@@ -117,6 +130,7 @@ const nodeOf = (element: ModdleElement, located: { readonly id: string; readonly
       return Option.some({
         ...located,
         _tag: "Activity",
+        documentation: documentationOf(element),
         bpmnType: element.$type,
         multiInstance,
         kind: optional(element.kind),
@@ -200,6 +214,7 @@ export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (i
         flows.push({
           ...locate(element),
           sourceId: element.sourceRef.id,
+          guard: Option.fromUndefinedOr(element.guard),
           targetId: element.targetRef.id,
           limit: Option.fromUndefinedOr(element.limit),
           giveUp: Option.fromUndefinedOr(element.giveUp),
@@ -214,18 +229,13 @@ export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (i
   }
 
   const process = first.element;
-  // Each documentation element's text, its lines' indentation dropped, so the XML's own layout never reaches the page.
-  const documentation = (process.documentation ?? [])
-    .map((each) => (each.text ?? "").split("\n").map((line) => line.trim()).join("\n").trim())
-    .filter((text) => text !== "")
-    .join("\n\n");
   const diagram: WorkflowDiagram = {
     file: input.file,
     process: Option.some({
       ...locate(process),
       exportName: Option.fromUndefinedOr(process.export),
       modulePath: Option.fromUndefinedOr(process.module),
-      documentation: documentation === "" ? Option.none() : Option.some(documentation),
+      documentation: documentationOf(process),
     }),
     nodes,
     flows,

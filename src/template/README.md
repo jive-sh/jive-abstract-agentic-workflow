@@ -6,6 +6,10 @@ publishes. The workflow is drawn in [`workflows/sample-workflow.bpmn`](workflows
 element of it binds by a `jive:` attribute to a value [`src/index.ts`](src/index.ts) exports: its steps, its task schema,
 and its settings `{ task, endStates, budgets }` in [`src/sample-workflow.ts`](src/sample-workflow.ts).
 
+The process name sets the diagram title. The `greet` step in [the step definitions](src/index.ts) uses
+`activity` to explain the greeting. Call `activityOfGraph` from `@jive-sh/workflow-platform` with the compiled
+workflow’s `graph` to read the diagram.
+
 `bun run compile` checks the diagram against that code and writes `src/generated/`, a call of
 `@jive-sh/workflow-platform`'s `Workflow.make` per diagram. Each `jive:cicd:*` script runs the abstract's
 `jive-agentic-workflow` CLI; a push to `main` with a new `version` publishes the package, and an organization runs its

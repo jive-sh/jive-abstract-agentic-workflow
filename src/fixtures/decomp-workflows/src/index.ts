@@ -1,4 +1,4 @@
-// Shaped like @jive-sh/workflow-platform's RunnableStep and WorkflowDefinition; that version isn't published yet.
+import { Workflow } from "@jive-sh/workflow-platform";
 import { functionTask } from "./match-a-function";
 
 export { decompileGame, programTask } from "./decompile-game";
@@ -6,18 +6,25 @@ export { functionTask, matchAFunction } from "./match-a-function";
 
 const runnable = <const Kind extends "code" | "agent", const EndState extends string>(input: {
   readonly kind: Kind;
-  readonly endStates: ReadonlyArray<EndState>;
+  readonly endStates: readonly [EndState, ...EndState[]];
 }) => ({
   ...input,
+  access: { services: [] },
   run: function* () {
     return { endState: input.endStates[0] };
   },
 });
 
-const builtWorkflow = <const EndState extends string>(input: { readonly name: string; readonly endStates: ReadonlyArray<EndState> }) => ({
+const builtWorkflow = <const EndState extends string>(input: { readonly name: string; readonly endStates: readonly [EndState, ...EndState[]] }) => Workflow.make({
   ...input,
   task: functionTask,
-  graph: { name: input.name },
+  budgets: { agents: 0, cpu: 1 },
+  events: { task: { kind: "task" } },
+  steps: () => ({ work: runnable({ kind: "code", endStates: input.endStates }) }),
+  lines: [
+    { from: { event: "task" }, to: { step: "work" } },
+    ...input.endStates.map(endState => ({ from: { step: "work", endState }, to: { end: endState } } as const)),
+  ],
 });
 
 export const decompile = builtWorkflow({ name: "decompile", endStates: ["matched", "no progress"] });

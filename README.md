@@ -70,8 +70,21 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 
 A step with one end state has one flow out to the next element. A step with several leads into its decision.
 
-A diagram using `jive:turn` or `bpmn:documentation` generates a `Workflow.make` call with a timer's `fields` or a
-`description`, which `@jive-sh/workflow-platform` 2.1.0 and later take; the package it compiles needs that version.
+## Activity diagrams
+
+Use `@jive-sh/workflow-platform` 2.7.0 or later with this compiler. Call `activityOfGraph(workflow.graph)` to
+read the activity diagram from the same definition the workers run. The organization supplies task measurements separately.
+
+- The process `name` sets the title. The workflow ID still comes from `jive:export`.
+- For a task or request triggered by a resource, set both `jive:resource="workflow-diagram"` and
+  `jive:eventTypes="comment reaction"` on the start event. Separate event names with spaces. Omit both for direct enqueueing.
+- Set `activity` on a code or agent step to describe its work, question and effects. For a classification step,
+  use `kind: "decision"` inside `activity`. Only specify `classifiers: [jev]` when the step calls Jev directly.
+  A step that uses an organization’s classifier can display the model from its binding.
+- On a call activity, include `bpmn:documentation` to describe what the parent waits for. The child step uses the
+  call activity’s `name` as its title. This also applies to each item in a parallel call.
+- Set `jive:guard="Revise the draft"` on an outgoing sequence flow to label its condition. Its `name` still
+  identifies the end state that selects the branch. The guard leaves retry limits and routing unchanged.
 
 ## What fails
 

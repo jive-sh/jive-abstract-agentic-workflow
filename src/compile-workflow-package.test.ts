@@ -1,4 +1,5 @@
 import { BunServices } from "@effect/platform-bun";
+import { activityOfGraph } from "@jive-sh/workflow-platform";
 import { describe, expect, test } from "bun:test";
 import { Effect, Option } from "effect";
 import { readFileSync } from "node:fs";
@@ -100,6 +101,7 @@ describe("compileWorkflowPackage", () => {
         "",
         "export const matchAFunction = Workflow.make({",
         '  name: "matchAFunction",',
+        '  title: "Match a function",',
         "  ...settings,",
         '  package: {"name":"decomp-workflows-fixture","version":"0.1.0","repository":"https://github.com/example/workflows"},',
         "  events: {",
@@ -149,6 +151,9 @@ describe("compileWorkflowPackage", () => {
   });
 
   test("compiles a capped loop into a line with a limit, the same as the generated files the typecheck checks against @jive-sh/workflow-platform", async () => {
+    const activity = activityOfGraph(limitedLoopWorkflows[0].graph);
+    expect(activity.title).toBe("Answer a comment");
+    expect(activity.steps).toMatchObject([{ kind: "agent", title: "Draft a reply" }, { kind: "code", question: "Can it be posted?" }]);
     const files = await compile({ packageRoot: LIMITED_LOOP_PACKAGE, maybeGitRemoteUrl: Option.none() });
     expect(files.map((file) => file.path)).toEqual(["src/generated/answerAComment.ts", "src/generated/workflows.ts", "src/generated/workflow-names.ts"]);
     for (const file of files) expect(file.contents).toBe(readFileSync(join(LIMITED_LOOP_PACKAGE, file.path), "utf8"));

@@ -5,6 +5,7 @@ import type { Option } from "effect";
  * of the platform's queues, and each event and each (step, end state) pair has exactly one line out of it.
  */
 export interface WorkflowGraph {
+  readonly title: Option.Option<string>;
   readonly source: string;
   readonly workflow: { readonly exportName: string; readonly modulePath: string };
   readonly endStates: ReadonlyArray<string>;
@@ -15,12 +16,16 @@ export interface WorkflowGraph {
   readonly description: Option.Option<string>;
 }
 
+export interface EventSource {
+  readonly resource: string;
+  readonly eventTypes: readonly string[];
+}
+
 export type WorkflowEvent =
-  | { readonly kind: "task"; readonly id: string; readonly line: number }
+  | { readonly kind: "task" | "request"; readonly id: string; readonly line: number; readonly source: Option.Option<EventSource> }
   | { readonly kind: "change"; readonly id: string; readonly field: string; readonly resumes: Option.Option<string>; readonly line: number }
   /** `turn` names the export of `src/index.ts` holding its turn task's fields; none makes the turn from the schema's defaults. */
   | { readonly kind: "timer"; readonly id: string; readonly everyMs: number; readonly turn: Option.Option<string>; readonly line: number }
-  | { readonly kind: "request"; readonly id: string; readonly line: number }
   /** One task per item of a declared list, which a sync step (`step.syncList`) keeps in step; its id is always "list". */
   | { readonly kind: "list"; readonly id: string; readonly key: string; readonly leftAs: string; readonly line: number };
 
@@ -35,6 +40,7 @@ export type WorkflowStep =
   | (StepCommon & { readonly kind: "code" | "agent" })
   | (StepCommon & {
       readonly kind: "workflow";
+      readonly description: Option.Option<string>;
       /** Whether the sub-workflow is compiled from another diagram in this package, or exported built by `src/index.ts`. */
       readonly definedBy: "diagram" | "index";
       /** With `each <field>`: one task of the sub-workflow per entry of the task's list field. */
@@ -68,6 +74,7 @@ export interface LineLimit {
 }
 
 export interface WorkflowLine {
+  readonly guard: Option.Option<string>;
   readonly from: LineSource;
   readonly to: LineTarget;
   readonly limit: Option.Option<LineLimit>;

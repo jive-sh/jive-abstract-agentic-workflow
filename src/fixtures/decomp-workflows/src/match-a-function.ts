@@ -1,10 +1,10 @@
+import { TaskSchema } from "@jive-sh/workflow-platform";
 import { Schema } from "effect";
 
-// Shaped like @jive-sh/workflow-platform's TaskSchema and workflow settings; that version isn't published yet.
-export const functionTask = {
+export const functionTask = TaskSchema.make({
   fields: Schema.Struct({ address: Schema.String, source: Schema.String }),
   files: ["source.c"],
-};
+});
 
 export const matchAFunction = {
   task: functionTask,

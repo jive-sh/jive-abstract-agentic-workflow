@@ -60,6 +60,33 @@ const validate = async (source: string) => {
 const problemsOf = async (source: string) => (await validate(source)).map((diagnostic) => `${diagnostic.element}: ${diagnostic.message}`);
 
 describe("validateWorkflowDiagram", () => {
+  test("compiles the source, child activity and guard without replacing the routing end state", async () => {
+    const source = matchAFunctionWith('jive:kind="task"', 'jive:kind="task" jive:resource="repository" jive:eventTypes="opened reopened"')
+      .replace('name="matched"', 'name="matched" jive:guard="Matches the original"')
+      .replace('jive:export="decompile">', 'jive:export="decompile"><bpmn:documentation>Wait for source.</bpmn:documentation>');
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
+    expect(read.diagnostics).toEqual([]);
+    const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+    const graph = Result.getOrThrow(validated);
+    const emitted = emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    expect(emitted).toContain('title: "Match a function"');
+    expect(emitted).toContain('source: {"resource":"repository","eventTypes":["opened","reopened"]}');
+    expect(emitted).toContain('activity: {"title":"Decompile","description":"Wait for source."}');
+    expect(emitted).toContain('endState: "matched" }, to: { step: "fitTheSource" }, guard: "Matches the original"');
+  });
+
+  test("rejects an incomplete event source and a resource on a timer", async () => {
+    for (const source of [
+      matchAFunctionWith('jive:kind="task"', 'jive:kind="task" jive:resource="repository"'),
+      fullByteCheckWith('jive:kind="timer"', 'jive:kind="timer" jive:resource="repository" jive:eventTypes="opened"'),
+    ]) expect(await problemsOf(source)).toContainEqual(expect.stringContaining("jive:eventTypes"));
+  });
+
+  test("rejects a guard that could not label a step outcome", async () => {
+    const source = matchAFunctionWith('sourceRef="functionArrives"', 'sourceRef="functionArrives" jive:guard="Unreachable"');
+    expect(await problemsOf(source)).toContainEqual(expect.stringContaining("jive:guard"));
+  });
+
   test("accepts the Match a function and Decompile game samples", async () => {
     expect(await problemsOf(MATCH_A_FUNCTION)).toEqual([]);
     expect(await problemsOf(DECOMPILE_GAME)).toEqual([]);

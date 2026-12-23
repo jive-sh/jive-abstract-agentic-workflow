@@ -23,7 +23,7 @@ const eventLiteral = (event: WorkflowEvent): string => {
   switch (event.kind) {
     case "task":
     case "request":
-      return `{ kind: ${literal(event.kind)} }`;
+      return `{ kind: ${literal(event.kind)}${Option.isSome(event.source) ? `, source: ${literal(event.source.value)}` : ""} }`;
     case "list":
       return `{ kind: "list", key: ${literal(event.key)}, leftAs: ${literal(event.leftAs)} }`;
     case "change":
@@ -42,16 +42,20 @@ const eventLiteral = (event: WorkflowEvent): string => {
 
 const stepLiteral = (step: WorkflowStep): string => {
   if (step.kind !== "workflow") return step.exportName;
+  const activity = Option.isSome(step.description)
+    ? `, activity: ${literal({ title: step.label, description: step.description.value })}`
+    : "";
+  const child = `workflow: ${step.exportName}${activity}`;
   const each = step.each;
   const builder = Option.isSome(each)
     ? Option.match(step.collect, {
-        onNone: () => `step.each({ workflow: ${step.exportName}, each: ${literal(each.value)} })`,
+        onNone: () => `step.each({ ${child}, each: ${literal(each.value)} })`,
         onSome: (collect) =>
-          `step.each({ workflow: ${step.exportName}, each: ${literal(each.value)}, collect: { endState: ${literal(collect.endState)}, into: ${literal(collect.into)} } })`,
+          `step.each({ ${child}, each: ${literal(each.value)}, collect: { endState: ${literal(collect.endState)}, into: ${literal(collect.into)} } })`,
       })
     : step.returns.length > 0
-      ? `step.workflow({ workflow: ${step.exportName}, returns: [${step.returns.map(literal).join(", ")}] })`
-      : `step.workflow({ workflow: ${step.exportName} })`;
+      ? `step.workflow({ ${child}, returns: [${step.returns.map(literal).join(", ")}] })`
+      : `step.workflow({ ${child} })`;
   return `${step.exportName}: ${builder}`;
 };
 
@@ -59,12 +63,13 @@ const sourceLiteral = (from: LineSource): string =>
   from._tag === "Event" ? `{ event: ${literal(from.event)} }` : `{ step: ${literal(from.step)}, endState: ${literal(from.endState)} }`;
 const targetLiteral = (to: LineTarget): string =>
   to._tag === "Step" ? `{ step: ${literal(to.step)} }` : `{ end: ${literal(to.endState)} }`;
-const lineLiteral = (line: WorkflowLine): string =>
-  Option.match(line.limit, {
-    onNone: () => `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)} }`,
-    onSome: (limit) =>
-      `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)}, limit: { times: ${limit.times}, giveUp: ${literal(limit.giveUp)} } }`,
-  });
+const lineLiteral = (line: WorkflowLine): string => {
+  const guard = Option.isSome(line.guard) ? `, guard: ${literal(line.guard.value)}` : "";
+  const cap = Option.isSome(line.limit)
+    ? `, limit: { times: ${line.limit.value.times}, giveUp: ${literal(line.limit.value.giveUp)} }`
+    : "";
+  return `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)}${guard}${cap} }`;
+};
 
 /**
  * Emits one workflow as a call of the platform's `Workflow.make`: its settings (task schema, end states, budgets, file
@@ -91,6 +96,7 @@ export const emitWorkflowDefinition = (input: {
     "",
     `export const ${exportName} = Workflow.make({`,
     `  name: ${literal(exportName)},`,
+    ...(Option.isSome(graph.title) ? [`  title: ${literal(graph.title.value)},`] : []),
     "  ...settings,",
     ...Option.match(graph.description, { onNone: () => [], onSome: (description) => [`  description: ${literal(description)},`] }),
     ...(input.sourcePackage === undefined ? [] : [`  package: ${literal(input.sourcePackage)},`]),

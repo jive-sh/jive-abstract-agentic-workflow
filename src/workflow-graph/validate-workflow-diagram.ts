@@ -206,6 +206,7 @@ export const validateWorkflowDiagram = (input: {
         : {
             ...common,
             kind: "workflow",
+            description: node.documentation,
             definedBy: exported._tag === "DiagramWorkflow" ? "diagram" : "index",
             each: maybeEach,
             endStates: Option.isSome(maybeEach) ? [EACH_STEP_END_STATE] : exported.endStates,
@@ -239,6 +240,14 @@ export const validateWorkflowDiagram = (input: {
       report(node, `jive:resumes moves a task's waiting flows back when a field changes, so only a jive:kind="change" start event has it; this one is jive:kind="${kind}"`);
       return Option.none();
     }
+    const source = Option.map(Option.all([node.resource, node.eventTypes]), ([resource, names]) => ({
+      resource: resource.trim(), eventTypes: names.split(/\s+/).filter(Boolean),
+    }));
+    if ((Option.isSome(node.resource) || Option.isSome(node.eventTypes)) &&
+      (kind !== "task" && kind !== "request" || Option.isNone(source) || !source.value.resource || !source.value.eventTypes.length)) {
+      report(node, "only a task or request start event accepts a source, with both jive:resource and jive:eventTypes");
+      return Option.none();
+    }
     switch (kind) {
       case "task": {
         if (Option.isNone(node.schema)) {
@@ -255,7 +264,7 @@ export const validateWorkflowDiagram = (input: {
           report(node, `${schemaExport} isn't the task schema of this workflow, whose settings name another`);
           return Option.none();
         }
-        return Option.some({ kind: "task", id: "task", line: node.line });
+        return Option.some({ kind: "task", id: "task", line: node.line, source });
       }
       case "change": {
         if (Option.isNone(node.field)) {
@@ -320,7 +329,7 @@ export const validateWorkflowDiagram = (input: {
         });
       }
       case "request":
-        return Option.some({ kind: "request", id: "request", line: node.line });
+        return Option.some({ kind: "request", id: "request", line: node.line, source });
       case "list": {
         if (Option.isNone(node.key) || Option.isNone(node.leftAs)) {
           report(node, "a list start event names the field that keys its items in jive:key, and the end state of a task whose item left the list in jive:leftAs");
@@ -418,6 +427,9 @@ export const validateWorkflowDiagram = (input: {
   };
 
   for (const flow of diagram.flows) {
+    if (Option.isSome(flow.guard) && (!flow.guard.value.trim() || !leavesAStepEndState(flow))) {
+      report(flow, "jive:guard must label a flow out of a step's end state with a nonempty condition");
+    }
     if (Option.isNone(flow.limit) && Option.isNone(flow.giveUp)) continue;
     if (Option.isNone(flow.limit) || Option.isNone(flow.giveUp)) {
       report(flow, "jive:limit caps how many times a flow travels this line and jive:giveUp names the end state it leaves through after that, so a flow has both or neither");
@@ -467,7 +479,7 @@ export const validateWorkflowDiagram = (input: {
     Option.match(targetOf(input.flow), {
       onNone: () => undefined,
       onSome: (to) => {
-        lines.push({ from: input.from, to, limit: input.limit, line: nodesById.get(input.flow.targetId)?.line ?? input.flow.line });
+        lines.push({ from: input.from, to, limit: input.limit, guard: input.flow.guard, line: nodesById.get(input.flow.targetId)?.line ?? input.flow.line });
       },
     });
 
@@ -570,6 +582,7 @@ export const validateWorkflowDiagram = (input: {
   const process = diagram.process.value;
   return Result.succeed({
     source: diagram.file,
+    title: process.name,
     workflow: { exportName: Option.getOrElse(process.exportName, () => ""), modulePath: Option.getOrElse(process.modulePath, () => "") },
     endStates: maybeWorkflow.value.endStates,
     events: [...events.values()],

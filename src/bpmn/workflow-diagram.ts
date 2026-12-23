@@ -31,6 +31,8 @@ export type StartEventDefinition = "message" | "conditional" | "timer" | "signal
 export type DiagramNode =
   | (Located & {
       readonly _tag: "StartEvent";
+      readonly resource: Option.Option<string>;
+      readonly eventTypes: Option.Option<string>;
       readonly definition: StartEventDefinition;
       /** For a timer start event: its `timeCycle`, an ISO 8601 repeating interval such as `R/P1D`. */
       readonly timeCycle: Option.Option<string>;
@@ -47,6 +49,7 @@ export type DiagramNode =
     })
   | (Located & {
       readonly _tag: "Activity";
+      readonly documentation: Option.Option<string>;
       /** The BPMN element, such as `bpmn:ServiceTask`, `bpmn:Task` or `bpmn:CallActivity`. */
       readonly bpmnType: string;
       readonly multiInstance: "none" | "parallel" | "sequential";
@@ -65,6 +68,7 @@ export type DiagramNode =
   | (Located & { readonly _tag: "Unsupported"; readonly bpmnType: string });
 
 export interface DiagramFlow extends Located {
+  readonly guard: Option.Option<string>;
   readonly sourceId: string;
   readonly targetId: string;
   /** On a flow out of a step's end state: how many times a flow may travel it (`jive:limit`), then the end state it leaves through instead (`jive:giveUp`). */
