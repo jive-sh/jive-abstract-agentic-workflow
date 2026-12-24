@@ -1,11 +1,12 @@
 import { Workflow } from "@jive-sh/workflow-platform";
-import { functionTask } from "./match-a-function";
+import { programTask } from "./decompile-game";
+import { functionTask, inference } from "./match-a-function";
 
 export { decompileGame, programTask } from "./decompile-game";
 export { functionTask, matchAFunction } from "./match-a-function";
 
-const runnable = <const Kind extends "code" | "agent", const EndState extends string>(input: {
-  readonly kind: Kind;
+const runnable = <const EndState extends string>(input: {
+  readonly kind: "code";
   readonly endStates: readonly [EndState, ...EndState[]];
 }) => ({
   ...input,
@@ -28,15 +29,28 @@ const builtWorkflow = <const EndState extends string>(input: { readonly name: st
 });
 
 export const decompile = builtWorkflow({ name: "decompile", endStates: ["matched", "no progress"] });
-export const learnFromBlocked = runnable({ kind: "agent", endStates: ["nothing new", "found something new"] });
+export const learnFromBlocked = Workflow.stepsOf(functionTask, inference.modelGroups).agent({
+  modelGroup: "writing",
+  endStates: ["nothing new", "found something new"],
+  run: function* () { return { endState: "nothing new" as const }; },
+});
 export const fitTheSource = builtWorkflow({ name: "fitTheSource", endStates: ["fitted"] });
 export const build = builtWorkflow({ name: "build", endStates: ["built"] });
 export const behave = builtWorkflow({ name: "behave", endStates: ["behaves"] });
 
 export const findFunctions = builtWorkflow({ name: "findFunctions", endStates: ["found"] });
 export const link = runnable({ kind: "code", endStates: ["linked"] });
-export const supplyWindowsCalls = runnable({ kind: "agent", endStates: ["supplied"] });
-export const runInTheBrowser = runnable({ kind: "agent", endStates: ["runs"] });
+const program = Workflow.stepsOf(programTask, inference.modelGroups);
+export const supplyWindowsCalls = program.agent({
+  modelGroup: "writing",
+  endStates: ["supplied"],
+  run: function* () { return { endState: "supplied" as const }; },
+});
+export const runInTheBrowser = program.agent({
+  modelGroup: "writing",
+  endStates: ["runs"],
+  run: function* () { return { endState: "runs" as const }; },
+});
 export const byteCoverage = runnable({ kind: "code", endStates: ["measured"] });
 export const compositionProof = runnable({ kind: "code", endStates: ["proven"] });
 export const fullByteCheck = runnable({ kind: "code", endStates: ["checked"] });

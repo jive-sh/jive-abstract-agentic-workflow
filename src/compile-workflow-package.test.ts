@@ -1,13 +1,15 @@
 import { BunServices } from "@effect/platform-bun";
-import { activityOfGraph } from "@jive-sh/workflow-platform";
+import { activityOfGraph, Workflow } from "@jive-sh/workflow-platform";
 import { describe, expect, test } from "bun:test";
-import { Effect, Option } from "effect";
+import { Effect, Layer, Option, Result } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compileWorkflowPackage } from "./compile-workflow-package";
+import { answer, answerAComment, checkReply, commentTask } from "./fixtures/limited-loop/src";
 import { workflowNames as limitedLoopWorkflowNames } from "./fixtures/limited-loop/src/generated/workflow-names";
 import { workflows as limitedLoopWorkflows } from "./fixtures/limited-loop/src/generated/workflows";
 import { ModuleLoaderLive } from "./module-loader/impl";
+import { ModuleLoader } from "./module-loader/interface";
 
 const FIXTURE_PACKAGE = join(import.meta.dir, "fixtures/decomp-workflows");
 const LIMITED_LOOP_PACKAGE = join(import.meta.dir, "fixtures/limited-loop");
@@ -24,6 +26,8 @@ describe("compileWorkflowPackage", () => {
   test("compiles the template jive create renders", async () => {
     const files = await compile({ packageRoot: TEMPLATE_PACKAGE, maybeGitRemoteUrl: Option.none() });
     expect(files.map((file) => file.path)).toEqual(["src/generated/sampleWorkflow.ts", "src/generated/workflows.ts", "src/generated/workflow-names.ts"]);
+    expect(files[0]?.contents).toContain('"task": { kind: "task", title: "Greeting requested" }');
+    expect(files[0]?.contents).not.toContain("withOutcomeLabels");
   });
 
   test("compiles each diagram into a workflow definition, and lists them and their names for an organization", async () => {
@@ -74,6 +78,48 @@ describe("compileWorkflowPackage", () => {
     expect(limitedLoopWorkflows.map((workflow) => workflow.name)).toEqual([...limitedLoopWorkflowNames]);
   });
 
+  test("direct authoring and compilation give the same queue IDs and labels", () => {
+    const direct = Workflow.make({
+      ...answerAComment,
+      name: "answerAComment",
+      events: { task: { kind: "task", title: "a comment arrives" } },
+      steps: (step) => ({
+        answer,
+        checkReply: step.code({
+          activity: { kind: "decision", title: "Check the reply", description: "Check the draft before posting." },
+          modelGroup: "checking",
+          endStates: [{ id: "ok", label: "Approved" }, { id: "again", label: "Revise the draft" }, "givenUp"],
+          run: checkReply.run,
+        }),
+      }),
+      lines: [
+        { from: { event: "task" }, to: { step: "answer" } },
+        { from: { step: "answer", endState: "drafted" }, to: { step: "checkReply" } },
+        { from: { step: "checkReply", endState: "ok" }, to: { end: "answered" } },
+        { from: { step: "checkReply", endState: "again" }, to: { step: "answer" }, limit: { times: 2, giveUp: "givenUp" } },
+        { from: { step: "checkReply", endState: "givenUp" }, to: { end: "unanswered" } },
+      ],
+    });
+    expect(limitedLoopWorkflows[0].graph.lines).toEqual(direct.graph.lines);
+  });
+
+  test("standalone package steps keep their literal group and outcome types", () => {
+    const step = Workflow.stepsOf(commentTask, answerAComment.modelGroups);
+    const draft = { endStates: ["drafted"], run: answer.run } as const;
+    const invalid = () => {
+      // @ts-expect-error An agent needs an assignment.
+      step.agent(draft);
+      // @ts-expect-error This workflow has no group named other.
+      step.agent({ ...draft, modelGroup: "other" });
+      // @ts-expect-error An agent cannot use the decision group.
+      step.agent({ ...draft, modelGroup: "checking" });
+      // @ts-expect-error A BPMN label must name a declared outcome.
+      Workflow.withOutcomeLabels(checkReply, { missing: "Undeclared" });
+    };
+    void invalid;
+    expect(step.agent({ ...draft, modelGroup: "drafting" }).modelGroup).toBe("drafting");
+  });
+
   test("lists Match a function before Decompile game, which runs it as a step", async () => {
     expect(await generated("src/generated/workflows.ts")).toBe(
       [
@@ -105,7 +151,7 @@ describe("compileWorkflowPackage", () => {
         "  ...settings,",
         '  package: {"name":"decomp-workflows-fixture","version":"0.1.0","repository":"https://github.com/example/workflows"},',
         "  events: {",
-        '    "task": { kind: "task" },',
+        '    "task": { kind: "task", title: "a function arrives" },',
         "  },",
         "  steps: (step) => ({",
         "    decompile: step.workflow({ workflow: decompile }),",
@@ -136,10 +182,10 @@ describe("compileWorkflowPackage", () => {
     expect(contents).toContain(
       [
         "  events: {",
-        '    "task": { kind: "task" },',
-        '    "change.builtFunctions": { kind: "change", field: "builtFunctions" },',
-        '    "change.matchedFunctions": { kind: "change", field: "matchedFunctions" },',
-        '    "request": { kind: "request" },',
+        '    "task": { kind: "task", title: "a program arrives" },',
+        '    "change.builtFunctions": { kind: "change", title: "built functions changed", field: "builtFunctions" },',
+        '    "change.matchedFunctions": { kind: "change", title: "matched functions changed", field: "matchedFunctions" },',
+        '    "request": { kind: "request", title: "on request" },',
         "  },",
       ].join("\n"),
     );
@@ -153,7 +199,23 @@ describe("compileWorkflowPackage", () => {
   test("compiles a capped loop into a line with a limit, the same as the generated files the typecheck checks against @jive-sh/workflow-platform", async () => {
     const activity = activityOfGraph(limitedLoopWorkflows[0].graph);
     expect(activity.title).toBe("Answer a comment");
-    expect(activity.steps).toMatchObject([{ kind: "agent", title: "Draft a reply" }, { kind: "code", question: "Can it be posted?" }]);
+    expect(activity.steps).toMatchObject([{ kind: "agent", title: "Draft a reply" }, { kind: "decision", question: "Can it be posted?" }]);
+    const { graph } = limitedLoopWorkflows[0];
+    expect(graph.modelGroups?.["drafting"]?.choices).toEqual([
+      { resource: "primary", model: "claude-opus-5-6" },
+      { resource: "reserve", model: "claude-opus-5-6" },
+    ]);
+    expect(graph.steps).toMatchObject([
+      { id: "answer", modelGroup: "drafting", access: { resources: ["primary", "reserve"] } },
+      { id: "checkReply", modelGroup: "checking", access: { resources: ["review"] } },
+    ]);
+    expect(graph.lines).toMatchObject([
+      { from: { event: "task" }, guard: "a comment arrives" },
+      { from: { step: "answer", endState: "drafted" }, guard: "Ready for review" },
+      { from: { step: "checkReply", endState: "ok" }, to: { end: "answered" }, guard: "Approved" },
+      { from: { step: "checkReply", endState: "again" }, to: { step: "answer" }, guard: "Revise the draft" },
+      { from: { step: "checkReply", endState: "givenUp" }, to: { end: "unanswered" } },
+    ]);
     const files = await compile({ packageRoot: LIMITED_LOOP_PACKAGE, maybeGitRemoteUrl: Option.none() });
     expect(files.map((file) => file.path)).toEqual(["src/generated/answerAComment.ts", "src/generated/workflows.ts", "src/generated/workflow-names.ts"]);
     for (const file of files) expect(file.contents).toBe(readFileSync(join(LIMITED_LOOP_PACKAGE, file.path), "utf8"));
@@ -164,7 +226,56 @@ describe("compileWorkflowPackage", () => {
 
   test("compiles a timer with no fields: the platform creates its task from the task schema's defaults", async () => {
     const contents = (await generated("src/generated/fullByteCheckEveryDay.ts")) ?? "";
-    expect(contents).toContain('    "timer.1.day": { kind: "timer", everyMs: 86400000 },');
+    expect(contents).toContain('    "timer.1.day": { kind: "timer", title: "every day", everyMs: 86400000 },');
     expect(contents).toContain('    { from: { event: "timer.1.day" }, to: { step: "fullByteCheck" } },');
+  });
+});
+
+describe("invalid package exports", () => {
+  const { drafting, checking } = answerAComment.modelGroups;
+  const { modelGroup: agentGroup, ...unassignedAgent } = answer;
+  const { modelGroup: decisionGroup, ...unassignedDecision } = checkReply;
+
+  test.each([
+    { name: "an agent without a group", step: "answer", change: { answer: unassignedAgent }, reason: "agent model group" },
+    { name: "a decision without a group", step: "checkReply", change: { checkReply: unassignedDecision }, reason: "decision model group" },
+    { name: "an unknown group", step: "answer", change: { answer: { ...answer, modelGroup: "unknown" } }, reason: "agent model group" },
+    { name: "a decision group on an agent", step: "answer", change: { answer: { ...answer, modelGroup: decisionGroup } }, reason: "agent model group" },
+    { name: "an agent group on a decision", step: "checkReply", change: { checkReply: { ...checkReply, modelGroup: agentGroup } }, reason: "decision model group" },
+    { name: "a group on ordinary code", step: "checkReply", change: { checkReply: { ...checkReply, activity: {} } }, reason: "cannot select" },
+    {
+      name: "a group without choices", step: "answer", reason: "at least one choice",
+      change: { answerAComment: { ...answerAComment, modelGroups: { checking, drafting: { ...drafting, choices: [] } } } },
+    },
+    {
+      name: "a choice without a model", step: "checkReply", reason: "model group checking",
+      change: { answerAComment: { ...answerAComment, modelGroups: { drafting, checking: { ...checking, choices: [{ resource: "review" }] } } } },
+    },
+    {
+      name: "a classifier on an agent", step: "answer", reason: "generative-inference",
+      change: { answerAComment: { ...answerAComment, resources: { ...answerAComment.resources, primary: answerAComment.resources.review } } },
+    },
+    {
+      name: "an undeclared model resource", step: "checkReply", reason: "review",
+      change: { answerAComment: { ...answerAComment, resources: { primary: answerAComment.resources.primary, reserve: answerAComment.resources.reserve } } },
+    },
+    { name: "no outcomes", step: "answer", change: { answer: { ...answer, endStates: [] } }, reason: "endStates" },
+    { name: "a blank ID", step: "answer", change: { answer: { ...answer, endStates: [" "] } }, reason: "endStates" },
+    { name: "a repeated ID", step: "answer", change: { answer: { ...answer, endStates: ["drafted", "drafted"] } }, reason: "endStates" },
+    { name: "a blank label", step: "answer", change: { answer: { ...answer, outcomeLabels: new Map([["drafted", " "]]) } }, reason: "outcomeLabels" },
+    { name: "a label on an unknown ID", step: "answer", change: { answer: { ...answer, outcomeLabels: new Map([["missing", "Draft"]]) } }, reason: "unknown outcome" },
+    {
+      name: "a label supplied by both code and BPMN", step: "checkReply", reason: "already has a label",
+      change: { checkReply: { ...checkReply, outcomeLabels: new Map([["ok", "Approved"]]) } },
+    },
+  ])("reports the workflow and step for $name before emitting files", async ({ change, step, reason }) => {
+    const exports = new Map(Object.entries({ answerAComment, commentTask, answer, checkReply, ...change }));
+    const loader = Layer.succeed(ModuleLoader, { *loadExports() { return exports; } });
+    const result = await Effect.runPromise(Effect.result(Effect.provide(
+      compileWorkflowPackage({ packageRoot: LIMITED_LOOP_PACKAGE, maybeGitRemoteUrl: Option.none() }),
+      [BunServices.layer, loader],
+    )));
+    const diagnostics = Result.isFailure(result) && result.failure._tag === "WorkflowContractInvalid" ? result.failure.diagnostics : [];
+    expect(diagnostics.some(({ message }) => message.includes("answerAComment") && message.includes(step) && message.includes(reason))).toBe(true);
   });
 });

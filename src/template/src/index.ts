@@ -7,7 +7,7 @@ export { sampleWorkflow } from "./sample-workflow";
 /** A code step: it ends in "greeted" and sets the task's greeting. */
 export const greet = Workflow.stepsOf(sampleTask).code({
   activity: { title: "Greet", description: "Write a greeting using the name on the task." },
-  endStates: ["greeted"],
+  endStates: [{ id: "greeted", label: "Greeting written" }],
   run: function* (input) {
     return { endState: "greeted" as const, fields: { greeting: `Hello, ${input.fields.name}` } };
   },

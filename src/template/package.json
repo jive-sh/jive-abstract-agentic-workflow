@@ -43,11 +43,11 @@
     }
   },
   "peerDependencies": {
-    "@jive-sh/workflow-platform": "^2.7.0",
+    "@jive-sh/workflow-platform": "^4.0.0",
     "effect": "^4.1.7"
   },
   "devDependencies": {
-    "@jive-sh/workflow-platform": "2.7.0",
+    "@jive-sh/workflow-platform": "4.0.0",
     "@types/bun": "^1.4.5",
     "convex": "^1.51.0",
     "effect": "4.1.7",

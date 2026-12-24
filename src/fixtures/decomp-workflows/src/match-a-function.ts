@@ -6,7 +6,13 @@ export const functionTask = TaskSchema.make({
   files: ["source.c"],
 });
 
+export const inference = {
+  resources: { author: { provider: "agentic", type: "generative-inference" } },
+  modelGroups: { writing: { kind: "agent", choices: [{ resource: "author", model: "claude-opus-5-6" }] } },
+} as const;
+
 export const matchAFunction = {
+  ...inference,
   task: functionTask,
   endStates: ["behaves", "no progress"],
   budgets: { agents: 4, cpu: 8 },

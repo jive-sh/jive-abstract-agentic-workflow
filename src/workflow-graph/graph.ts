@@ -1,4 +1,6 @@
+import { everySubWorkflowTaskEnded } from "@jive-sh/workflow-platform";
 import type { Option } from "effect";
+import type { ExportedValue } from "../definitions/definitions";
 
 /**
  * A validated workflow: the events that start its flows, its steps, and the lines between them. Every line becomes one
@@ -21,23 +23,28 @@ export interface EventSource {
   readonly eventTypes: readonly string[];
 }
 
-export type WorkflowEvent =
+export type WorkflowEvent = { readonly title: Option.Option<string> } & (
   | { readonly kind: "task" | "request"; readonly id: string; readonly line: number; readonly source: Option.Option<EventSource> }
   | { readonly kind: "change"; readonly id: string; readonly field: string; readonly resumes: Option.Option<string>; readonly line: number }
   /** `turn` names the export of `src/index.ts` holding its turn task's fields; none makes the turn from the schema's defaults. */
   | { readonly kind: "timer"; readonly id: string; readonly everyMs: number; readonly turn: Option.Option<string>; readonly line: number }
   /** One task per item of a declared list, which a sync step (`step.syncList`) keeps in step; its id is always "list". */
-  | { readonly kind: "list"; readonly id: string; readonly key: string; readonly leftAs: string; readonly line: number };
+  | { readonly kind: "list"; readonly id: string; readonly key: string; readonly leftAs: string; readonly line: number }
+);
 
 interface StepCommon {
   readonly exportName: string;
   readonly label: string;
+  /** Only labels supplied by the diagram. The imported step already carries its inline labels. */
+  readonly diagramLabels: ReadonlyMap<string, string>;
   readonly endStates: ReadonlyArray<string>;
   readonly line: number;
 }
 
+type Runnable = Extract<ExportedValue, { _tag: "RunnableStep" }>;
+
 export type WorkflowStep =
-  | (StepCommon & { readonly kind: "code" | "agent" })
+  | (StepCommon & Pick<Runnable, "kind" | "modelGroup" | "activity" | "outcomeLabels">)
   | (StepCommon & {
       readonly kind: "workflow";
       readonly description: Option.Option<string>;
@@ -74,7 +81,6 @@ export interface LineLimit {
 }
 
 export interface WorkflowLine {
-  readonly guard: Option.Option<string>;
   readonly from: LineSource;
   readonly to: LineTarget;
   readonly limit: Option.Option<LineLimit>;
@@ -82,11 +88,6 @@ export interface WorkflowLine {
   readonly line: number;
 }
 
-/**
- * The one end state of a step written `<<workflow <export> each <field>>>`, reached once every task it made has
- * ended. It is `everySubWorkflowTaskEnded` of `@jive-sh/workflow-platform`'s next major version, copied here until
- * that version is published and this package can import it.
- */
-export const EACH_STEP_END_STATE = "ended";
+export const EACH_STEP_END_STATE = everySubWorkflowTaskEnded;
 
 export const MILLISECONDS_PER = { second: 1_000, minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 604_800_000 } as const;

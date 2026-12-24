@@ -1,6 +1,6 @@
 import { TaskSchema } from "@jive-sh/workflow-platform";
 import { Schema } from "effect";
-import { functionTask } from "./match-a-function";
+import { functionTask, inference } from "./match-a-function";
 
 export const programTask = TaskSchema.make({
   fields: Schema.Struct({
@@ -12,6 +12,7 @@ export const programTask = TaskSchema.make({
 });
 
 export const decompileGame = {
+  ...inference,
   task: programTask,
   endStates: ["every function behaves", "runs in the browser", "proven", "banked"],
   budgets: { agents: 2, cpu: 4 },

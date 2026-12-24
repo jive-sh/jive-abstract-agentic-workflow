@@ -6,7 +6,7 @@
                   id="sampleWorkflowDefinitions" targetNamespace="https://jive.sh/workflows">
   <bpmn:message id="sampleTaskMessage" name="sample task" />
   <bpmn:process id="sampleWorkflow" name="Sample workflow" isExecutable="true" jive:export="sampleWorkflow" jive:module="./src/sample-workflow.ts">
-    <bpmn:startEvent id="taskArrives" name="a task arrives" jive:kind="task" jive:schema="sampleTask">
+    <bpmn:startEvent id="taskArrives" name="Greeting requested" jive:kind="task" jive:schema="sampleTask">
       <bpmn:outgoing>toGreet</bpmn:outgoing>
       <bpmn:messageEventDefinition messageRef="sampleTaskMessage" />
     </bpmn:startEvent>

@@ -8,7 +8,6 @@ export interface GeneratedFile {
   readonly contents: string;
 }
 
-/** Where the platform's `Workflow.make` comes from: `@jive-sh/workflow-platform`'s next major version. */
 export const PLATFORM_MODULE = "@jive-sh/workflow-platform";
 /** Inside `src/`, because a library built with jive-abstract-library publishes its `src/` tree. */
 export const GENERATED_FOLDER = "src/generated";
@@ -20,34 +19,34 @@ const importFromGeneratedFolder = (modulePath: string): string =>
   `../${modulePath.replace(/^\.\/src\//, "").replace(/\.tsx?$/, "")}`;
 
 const eventLiteral = (event: WorkflowEvent): string => {
+  const header = `{ kind: ${literal(event.kind)}${Option.isSome(event.title) ? `, title: ${literal(event.title.value)}` : ""}`;
   switch (event.kind) {
     case "task":
     case "request":
-      return `{ kind: ${literal(event.kind)}${Option.isSome(event.source) ? `, source: ${literal(event.source.value)}` : ""} }`;
+      return `${header}${Option.isSome(event.source) ? `, source: ${literal(event.source.value)}` : ""} }`;
     case "list":
-      return `{ kind: "list", key: ${literal(event.key)}, leftAs: ${literal(event.leftAs)} }`;
+      return `${header}, key: ${literal(event.key)}, leftAs: ${literal(event.leftAs)} }`;
     case "change":
       return Option.match(event.resumes, {
-        onNone: () => `{ kind: "change", field: ${literal(event.field)} }`,
-        onSome: (endState) => `{ kind: "change", field: ${literal(event.field)}, resumes: ${literal(endState)} }`,
+        onNone: () => `${header}, field: ${literal(event.field)} }`,
+        onSome: (endState) => `${header}, field: ${literal(event.field)}, resumes: ${literal(endState)} }`,
       });
     case "timer":
       // Its turn task is what the task schema decodes from the export jive:turn names, else from {}; the validator checks both.
       return Option.match(event.turn, {
-        onNone: () => `{ kind: "timer", everyMs: ${event.everyMs} }`,
-        onSome: (turn) => `{ kind: "timer", everyMs: ${event.everyMs}, fields: ${turn} }`,
+        onNone: () => `${header}, everyMs: ${event.everyMs} }`,
+        onSome: (turn) => `${header}, everyMs: ${event.everyMs}, fields: ${turn} }`,
       });
   }
 };
 
-const stepLiteral = (step: WorkflowStep): string => {
-  if (step.kind !== "workflow") return step.exportName;
+const childLiteral = (step: Extract<WorkflowStep, { kind: "workflow" }>): string => {
   const activity = Option.isSome(step.description)
     ? `, activity: ${literal({ title: step.label, description: step.description.value })}`
     : "";
   const child = `workflow: ${step.exportName}${activity}`;
   const each = step.each;
-  const builder = Option.isSome(each)
+  return Option.isSome(each)
     ? Option.match(step.collect, {
         onNone: () => `step.each({ ${child}, each: ${literal(each.value)} })`,
         onSome: (collect) =>
@@ -56,7 +55,13 @@ const stepLiteral = (step: WorkflowStep): string => {
     : step.returns.length > 0
       ? `step.workflow({ ${child}, returns: [${step.returns.map(literal).join(", ")}] })`
       : `step.workflow({ ${child} })`;
-  return `${step.exportName}: ${builder}`;
+};
+
+const stepLiteral = (step: WorkflowStep): string => {
+  const value = step.kind === "workflow" ? childLiteral(step) : step.exportName;
+  if (!step.diagramLabels.size) return step.kind === "workflow" ? `${step.exportName}: ${value}` : value;
+  const labels = literal(Object.fromEntries(step.diagramLabels));
+  return `${step.exportName}: Workflow.withOutcomeLabels(${value}, ${labels})`;
 };
 
 const sourceLiteral = (from: LineSource): string =>
@@ -64,16 +69,15 @@ const sourceLiteral = (from: LineSource): string =>
 const targetLiteral = (to: LineTarget): string =>
   to._tag === "Step" ? `{ step: ${literal(to.step)} }` : `{ end: ${literal(to.endState)} }`;
 const lineLiteral = (line: WorkflowLine): string => {
-  const guard = Option.isSome(line.guard) ? `, guard: ${literal(line.guard.value)}` : "";
   const cap = Option.isSome(line.limit)
     ? `, limit: { times: ${line.limit.value.times}, giveUp: ${literal(line.limit.value.giveUp)} }`
     : "";
-  return `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)}${guard}${cap} }`;
+  return `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)}${cap} }`;
 };
 
 /**
- * Emits one workflow as a call of the platform's `Workflow.make`: its settings (task schema, end states, budgets, file
- * store) spread from the `!workflow` export, its events and lines from the diagram, and its steps from the package's
+ * Emits one workflow as a call of the platform's `Workflow.make`: its settings (including resources and model groups)
+ * spread from the process export, its events and lines from the diagram, and its steps from the package's
  * exports. The platform's types then check every line against the steps' end states, and its result carries both the
  * graph the Convex component runs and the steps its workers run.
  */

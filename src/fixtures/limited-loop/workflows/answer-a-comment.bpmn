@@ -33,8 +33,8 @@
     <bpmn:sequenceFlow id="toAnswer" sourceRef="commentArrives" targetRef="answer" />
     <bpmn:sequenceFlow id="toCheckReply" sourceRef="answer" targetRef="checkReply" />
     <bpmn:sequenceFlow id="toChecked" sourceRef="checkReply" targetRef="checked" />
-    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checked" targetRef="endAnswered" />
-    <bpmn:sequenceFlow id="again" name="again" sourceRef="checked" targetRef="answer" jive:limit="2" jive:giveUp="givenUp" />
+    <bpmn:sequenceFlow id="ok" name="ok" sourceRef="checked" targetRef="endAnswered" jive:guard="Approved" />
+    <bpmn:sequenceFlow id="again" name="again" sourceRef="checked" targetRef="answer" jive:guard="Revise the draft" jive:limit="2" jive:giveUp="givenUp" />
     <bpmn:sequenceFlow id="givenUp" name="givenUp" sourceRef="checked" targetRef="endUnanswered" />
   </bpmn:process>
 </bpmn:definitions>

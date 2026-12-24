@@ -11,18 +11,14 @@ app, installs the platform's component once per workflow it runs and registers e
 imports from `<package>/workflows`. Its `convex.config.ts` installs those components by the workflows' names alone,
 which it imports from `<package>/workflow-names`, a module that imports nothing. Convex evaluates that config within
 one second on every push, and the definitions would load every step's code into it. The organization also provides
-the implementations of the standard interfaces steps use, such as saving files and running agents. So nothing a workflow package writes or this compiler generates names an
-implementation: a workflow's settings are only `{ task, endStates, budgets }`.
-
-Status: a working draft. The reader, the validator and the compiler work and are tested, and the code generated for
-the `src/fixtures/limited-loop/` fixture typechecks against `@jive-sh/workflow-platform` 1.9.1. The hooks below are
-written but haven't run in a pipeline, because no workflow package uses them yet.
+the implementations of the standard interfaces steps use, such as saving files and running agents. A workflow
+declares the resources and models it needs. The organization binds its resource names to connector accounts.
 
 ## A workflow package
 
 ```
 workflows/match-a-function.bpmn      the diagram: the workflow's contract
-src/match-a-function.ts              exports matchAFunction: { task, endStates, budgets }
+src/match-a-function.ts              exports matchAFunction with its task, end states, budgets, resources and model groups
 src/index.ts                         exports the steps, task schemas and other packages' workflows the diagrams bind to
 src/generated/matchAFunction.ts      written by the compiler: Workflow.make({ name, ...settings, events, steps, lines })
 src/generated/workflows.ts           written by the compiler: every workflow of the package, sub-workflows first
@@ -42,6 +38,46 @@ manifest and publishes it from that same remote, so a package built before 0.5.0
 `src/template/` and asks for three names: `packageName` (`jive-agentic-workflow-<name>`), `workflowFileName` (the diagram's
 and settings module's file name, `match-a-function`) and `workflowName` (the export, `matchAFunction`).
 
+## Choosing models
+
+Compiler 0.8.0 uses `@jive-sh/workflow-platform` 4.0.0. When upgrading, update the platform dependency,
+declare groups in the workflow settings, assign each model-using step and regenerate the package with
+`bun run compile`. Code-only workflows need no model groups.
+
+In [Answer a comment](src/fixtures/limited-loop/src/answer-a-comment.ts), the settings declare two accounts
+that offer the same model. The order of the choices determines which account the workflow tries first.
+
+```ts
+const settings = {
+  task: commentTask,
+  endStates: ["answered", "unanswered"],
+  budgets: { agents: 1, cpu: 1 },
+  resources: {
+    primary: { provider: "agentic", type: "generative-inference" },
+    reserve: { provider: "agentic", type: "generative-inference" },
+    review: { provider: "classifier", type: "classifier" },
+  },
+  modelGroups: {
+    drafting: {
+      kind: "agent",
+      choices: [
+        { resource: "primary", model: "claude-opus-5-6" },
+        { resource: "reserve", model: "claude-opus-5-6" },
+      ],
+    },
+    checking: { kind: "decision", choices: [{ resource: "review", model: "jev" }] },
+  },
+} as const
+
+const step = Workflow.stepsOf(settings.task, settings.modelGroups)
+```
+
+In the [step exports](src/fixtures/limited-loop/src/index.ts), `step.agent` selects `modelGroup: "drafting"`.
+A classification step uses `step.code` with `activity.kind` set to `"decision"` and `modelGroup: "checking"`.
+Ordinary code and human steps omit `modelGroup`. Multiple steps can share a group. The generated workflow
+imports the steps and spreads the settings into `Workflow.make`, which grants each step access to its group’s
+resources. Keep the choices and assignments in TypeScript.
+
 ## The diagram
 
 A workflow is a BPMN 2.0 XML file with one `bpmn:process`, drawn and edited in a BPMN editor such as bpmn-js. It is
@@ -51,7 +87,7 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 
 | What | BPMN element | `jive` attributes |
 | --- | --- | --- |
-| The workflow | `bpmn:process` | `jive:export`, `jive:module`: the settings `{ task, endStates, budgets }` that module exports (a path from the package root). The workflow's name is `jive:export`. Its `bpmn:documentation` child, when it has one, is the workflow's description (0.6.0): each line's indentation dropped, it becomes the generated `Workflow.make`'s `description`, which the workflow page shows at its top. |
+| The workflow | `bpmn:process` | `jive:export` names the workflow settings. `jive:module` gives the module path from the package root. The workflow ID is the export name. The compiler removes indentation from each line of `bpmn:documentation` and uses the text as the workflow description. |
 | A task arrives | message start event | `jive:kind="task"`, `jive:schema`: the task schema `src/index.ts` exports, which must be the one the settings use |
 | A field of the task changes | conditional start event | `jive:kind="change"`, `jive:field`; with `jive:resumes="<end state>"`, the change moves the task's flows waiting at that end state back onto the event's line |
 | A timer | timer start event with a `timeCycle` such as `R/P1D`, `R/PT6H`, `R/PT30M`, `R/PT30S` or `R/P1W`; each tick creates one turn task, from the object `jive:turn` names, else from the task schema's defaults | `jive:kind="timer"`; with `jive:turn` (0.6.0), an object `src/index.ts` exports holding the turn task's fields as stored, so a workflow whose other events bring tasks with required fields keeps them required. It must decode through the task schema with no field the schema lacks. |
@@ -68,29 +104,43 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 | Each sub-workflow task that reached one end state | the call activity of a workflow step with `jive:each` | `jive:collect`: the list field each such task's fields are appended to as it ends, starting this task's change events on it; `jive:collectWhen`: the sub-workflow's end state |
 | An end state | end event | `jive:end` |
 
-A step with one end state has one flow out to the next element. A step with several leads into its decision.
+## Inputs and outcomes
+
+Set a start event’s `name` to the title readers should see, such as `Greeting requested` or `Every day`.
+The compiler carries it into `events` as `title`. Omitting the name keeps the platform’s default title.
+Changing a title leaves the event ID and route intact.
+
+Declare each step’s possible returns once in `endStates`. Each ID selects one outgoing queue. For example,
+`endStates: [{ id: "drafted", label: "Ready for review" }]` gives the step one flow out. Its code returns
+`{ endState: "drafted" }`. A step with several outcomes leads into an exclusive gateway. Name each outgoing
+sequence flow with its outcome ID, even when two flows have the same destination.
+
+An outcome declared as a string can take its label from `jive:guard` on that flow. For example,
+[Answer a comment › Check reply](src/fixtures/limited-loop/workflows/answer-a-comment.bpmn) routes
+`again` back to the drafting step. The [generated definition](src/fixtures/limited-loop/src/generated/answerAComment.ts)
+calls `Workflow.withOutcomeLabels(checkReply, { ok: "Approved", again: "Revise the draft" })`.
+The line still routes by `again` and keeps its retry limit. Use either an inline label or a guard for each ID.
+For a parallel call, the guard on its sole outgoing flow labels `ended`.
 
 ## Activity diagrams
 
-Use `@jive-sh/workflow-platform` 2.7.0 or later with this compiler. Call `activityOfGraph(workflow.graph)` to
+Call `activityOfGraph(workflow.graph)` to
 read the activity diagram from the same definition the workers run. The organization supplies task measurements separately.
 
 - The process `name` sets the title. The workflow ID still comes from `jive:export`.
 - For a task or request triggered by a resource, set both `jive:resource="workflow-diagram"` and
   `jive:eventTypes="comment reaction"` on the start event. Separate event names with spaces. Omit both for direct enqueueing.
-- Set `activity` on a code or agent step to describe its work, question and effects. For a classification step,
-  use `kind: "decision"` inside `activity`. Only specify `classifiers: [jev]` when the step calls Jev directly.
-  A step that uses an organization’s classifier can display the model from its binding.
+- Set `activity` on a code or agent step to describe its work, question and effects.
 - On a call activity, include `bpmn:documentation` to describe what the parent waits for. The child step uses the
   call activity’s `name` as its title. This also applies to each item in a parallel call.
-- Set `jive:guard="Revise the draft"` on an outgoing sequence flow to label its condition. Its `name` still
-  identifies the end state that selects the branch. The guard leaves retry limits and routing unchanged.
 
 ## What fails
 
 Each problem is reported as `<file>:<line> (<element id>): <message>`, with the line the element is written on, and
 every problem in every diagram is reported at once:
 
+- missing or empty outcome lists, blank or repeated IDs, labels on unknown outcomes, or two labels for one outcome
+- a missing, unknown or wrong-kind model group, an empty list of choices, a missing model or an incompatible resource
 - a step export, task schema or process settings that doesn't exist, or isn't a definition;
 - a step bound with a kind (`code`, `agent`, `workflow`) other than its export's, or drawn as another BPMN element
   than its kind's;
