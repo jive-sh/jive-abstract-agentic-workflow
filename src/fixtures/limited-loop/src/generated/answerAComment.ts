@@ -7,13 +7,13 @@ export const answerAComment = Workflow.make({
   name: "answerAComment",
   title: "Answer a comment",
   ...settings,
-  package: { name: "limited-loop-fixture", version: "0.1.0" },
+  package: { "name": "limited-loop-fixture", "version": "0.1.0" },
   events: {
-    task: { kind: "task", title: "a comment arrives" },
+    "task": { kind: "task", title: "a comment arrives" },
   },
   steps: () => ({
     answer,
-    checkReply: Workflow.withOutcomeLabels(checkReply, { ok: "Approved", again: "Revise the draft" }),
+    checkReply: Workflow.withOutcomeLabels(checkReply, { "ok": "Approved", "again": "Revise the draft" }),
   }),
   lines: [
     { from: { event: "task" }, to: { step: "answer" } },
