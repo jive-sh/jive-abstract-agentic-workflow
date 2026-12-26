@@ -32,15 +32,47 @@ first, and then exporting `src/generated/workflows.ts` from the built package as
 `<package>/workflow-names`, and jive-abstract-organization's Add workflow (0.23.0) refuses it until it is rebuilt.
 Every generated definition carries the package's name and version from its manifest, and its GitHub repository, so an
 organization can record its source at registration. The repository is the one the manifest's `repository` names or,
-when it names none, the git remote the build runs in (0.5.0). jive-abstract-library refuses `repository` in a source
+when it names none, the git remote the build runs in (0.5.0). A package without a git remote names none, and a remote
+git can't read fails the build (0.9.0). jive-abstract-library refuses `repository` in a source
 manifest and publishes it from that same remote, so a package built before 0.5.0 carries no repository.
 `jive-agentic-workflow compile` runs the first step alone. `jive create agentic workflow` renders the sample package at
 `src/template/` and asks for three names: `packageName` (`jive-agentic-workflow-<name>`), `workflowFileName` (the diagram's
 and settings module's file name, `match-a-function`) and `workflowName` (the export, `matchAFunction`).
 
+## What the audit needs
+
+The audit hook runs
+[jive-abstract-library's audit](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings) on
+the workflow package's own code (0.9.0): the type check, the tests, the lint that bans `null` and `undefined`, and the
+format check. A package that `jive create agentic workflow` writes passes it. An older package needs:
+
+- `"jive:cicd:audit": "jive-agentic-workflow cicd audit"` in its `package.json`. The template before 0.9.0 wrote
+  `tsc --noEmit -p tsconfig.json && bun test src` there, which runs none of the new checks. A check of the package's own goes
+  after it: `jive-agentic-workflow cicd audit && <the other>`.
+- a `tsconfig.json` that extends the one this package publishes, whose strict settings are jive-abstract-library's:
+
+  ```json
+  { "extends": "jive-abstract-agentic-workflow/tsconfig.json" }
+  ```
+
+  A package with TypeScript outside `src/` adds an `include` that names those folders too. In a Bun workspace, whose
+  packages are installed [isolated](https://bun.com/docs/pm/isolated-installs), it also sets `preserveSymlinks` to `false`
+  in its `compilerOptions`; the audit fails saying so. The build type-checks `src/` with this file too, so it changes
+  together with the code its settings refuse.
+- its code formatted. The audit prints the command that does it.
+- `src/generated/` in its `.gitignore`, as the template has it. The type check reads the generated files, so one that doesn't
+  match `@jive-sh/workflow-platform`'s types fails the audit. The lint and the format check leave out what `.gitignore`
+  lists: the compiler writes each line as long as the diagram makes it, and quotes keys, which the formatter would change.
+
+The type check reads `src/generated/` only once it has been written, by the build, as in the pipeline, or by
+`jive-agentic-workflow compile`.
+
+A hook runs the `jive-library` command of the jive-abstract-library this package depends on. Before 0.9.0 it ran whichever
+one was on `PATH`.
+
 ## Choosing models
 
-Compiler 0.8.0 uses `@jive-sh/workflow-platform` 4.0.0. When upgrading, update the platform dependency,
+Compiler 0.8.0 and later uses `@jive-sh/workflow-platform` 4.0.0. When upgrading, update the platform dependency,
 declare groups in the workflow settings, assign each model-using step and regenerate the package with
 `bun run compile`. Code-only workflows need no model groups.
 
@@ -155,6 +187,8 @@ every problem in every diagram is reported at once:
   step's end states, is the end state the flow itself leaves on, or names an end state whose own flow has a limit too;
 - an end event naming an end state the settings don't declare;
 - a step that appears twice, or that nothing leads to;
+- an element without an `id`, and a flow that starts at or leads to something outside the workflow's flow, such as an
+  annotation (0.9.0; such a step, event, gateway or flow used to be left out of the compiled workflow without a word);
 - a `jive:` attribute the extension doesn't define, XML that isn't BPMN, or a BPMN element a workflow can't run yet
   (a parallel gateway, an intermediate or boundary event, a sub-process).
 
@@ -178,15 +212,20 @@ repository the definitions name when the package's manifest names none; the buil
 
 ```
 bun install
-bun run typecheck
-bun run test
+bun run jive:cicd:audit   # type check, tests, lint and format check
+bun run jive:cicd:build   # dist/base and the platform packages, then the template
 ```
+
+`bun run typecheck` and `bun run test` run the first two checks alone. The package has itself as a dev dependency
+(`file:.`, a link to this folder), since the `tsconfig.json` of the sample package in `src/template/` extends this package's.
+`src/cicd/hooks.test.ts` copies that sample out of this repository and audits it, once as it is and once with a mistake for each
+check to find.
 
 `src/fixtures/decomp-workflows/` is a sample workflow package holding Match a function and Decompile game, and the
 tests compile it. Its two diagrams are the samples bpmn-js renders, with `jive:schema` naming the exported task schemas.
 
 `src/fixtures/limited-loop/` is a workflow package built with `@jive-sh/workflow-platform`'s own API: Check reply
 sends a draft back to Answer at most twice, then gives up as `givenUp`. Its `src/generated/` files are the compiler's
-output, kept in the repo so that `bun run typecheck` checks them against the platform version this package's dev
-dependencies pin. A test fails when the compiler's output stops matching them, printing what it now emits; after a
-deliberate change to the output, replace the files with that.
+output, formatted, and kept in the repo so that `bun run typecheck` checks them against the platform version this package's dev
+dependencies pin. A test formats the compiler's output and fails when it stops matching them, printing what it now is; after
+a deliberate change to the output, replace the files with that.

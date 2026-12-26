@@ -1,5 +1,5 @@
-import { Option } from "effect";
-import type { workflowPackageOf } from "./workflow-package";
+import { Option, Schema } from "effect";
+import { SourcePackage } from "./workflow-package";
 import type { LineSource, LineTarget, WorkflowEvent, WorkflowGraph, WorkflowLine, WorkflowStep } from "./workflow-graph/graph";
 
 /** A file the compiler writes into the workflow package, at a path relative to the package root. */
@@ -13,6 +13,7 @@ export const PLATFORM_MODULE = "@jive-sh/workflow-platform";
 export const GENERATED_FOLDER = "src/generated";
 
 const literal = (value: unknown): string => JSON.stringify(value);
+const encodeSourcePackage = Schema.encodeSync(SourcePackage);
 
 /** `./src/match-a-function.ts`, a path from the package root, imported from a file in `src/generated/`. */
 const importFromGeneratedFolder = (modulePath: string): string =>
@@ -45,12 +46,12 @@ const childLiteral = (step: Extract<WorkflowStep, { kind: "workflow" }>): string
     ? `, activity: ${literal({ title: step.label, description: step.description.value })}`
     : "";
   const child = `workflow: ${step.exportName}${activity}`;
-  const each = step.each;
-  return Option.isSome(each)
+  const maybeEach = step.each;
+  return Option.isSome(maybeEach)
     ? Option.match(step.collect, {
-        onNone: () => `step.each({ ${child}, each: ${literal(each.value)} })`,
+        onNone: () => `step.each({ ${child}, each: ${literal(maybeEach.value)} })`,
         onSome: (collect) =>
-          `step.each({ ${child}, each: ${literal(each.value)}, collect: { endState: ${literal(collect.endState)}, into: ${literal(collect.into)} } })`,
+          `step.each({ ${child}, each: ${literal(maybeEach.value)}, collect: { endState: ${literal(collect.endState)}, into: ${literal(collect.into)} } })`,
       })
     : step.returns.length > 0
       ? `step.workflow({ ${child}, returns: [${step.returns.map(literal).join(", ")}] })`
@@ -84,7 +85,8 @@ const lineLiteral = (line: WorkflowLine): string => {
 export const emitWorkflowDefinition = (input: {
   readonly graph: WorkflowGraph;
   readonly indexModulePath: string;
-  readonly sourcePackage?: ReturnType<typeof workflowPackageOf>;
+  /** The package the definition is compiled from; none leaves it out of the definition. */
+  readonly maybeSourcePackage: Option.Option<typeof SourcePackage.Type>;
 }): GeneratedFile => {
   const { graph } = input;
   const exportName = graph.workflow.exportName;
@@ -103,7 +105,7 @@ export const emitWorkflowDefinition = (input: {
     ...(Option.isSome(graph.title) ? [`  title: ${literal(graph.title.value)},`] : []),
     "  ...settings,",
     ...Option.match(graph.description, { onNone: () => [], onSome: (description) => [`  description: ${literal(description)},`] }),
-    ...(input.sourcePackage === undefined ? [] : [`  package: ${literal(input.sourcePackage)},`]),
+    ...Option.match(input.maybeSourcePackage, { onNone: () => [], onSome: (sourcePackage) => [`  package: ${literal(encodeSourcePackage(sourcePackage))},`] }),
     "  events: {",
     ...graph.events.map((event) => `    ${literal(event.id)}: ${eventLiteral(event)},`),
     "  },",

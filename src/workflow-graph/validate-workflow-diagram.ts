@@ -1,7 +1,7 @@
 import { modelGroupDeclarationProblems } from "@jive-sh/workflow-platform";
-import { Option, Result, Schema, SchemaIssue } from "effect";
-import type { DiagramFlow, DiagramNode, WorkflowDiagram } from "../bpmn/workflow-diagram";
-import type { ExportedValue, PackageDefinitions } from "../definitions/definitions";
+import { Array as Arr, Option, Predicate, Record, Result, Schema, SchemaIssue } from "effect";
+import type { DiagramFlow, DiagramNode, DiagramProcess, WorkflowDiagram } from "../bpmn/workflow-diagram";
+import { encodeModelGroup, encodeModelUse, type ExportedValue, type PackageDefinitions } from "../definitions/definitions";
 import type { Diagnostic } from "../diagnostic";
 import {
   EACH_STEP_END_STATE,
@@ -18,6 +18,22 @@ type Node<Tag extends DiagramNode["_tag"]> = Extract<DiagramNode, { _tag: Tag }>
 type WorkflowSettings = Extract<ExportedValue, { _tag: "WorkflowSettings" }>;
 type StepKind = WorkflowStep["kind"];
 
+/** The step an activity runs, once resolved. */
+interface ResolvedStep {
+  readonly step: WorkflowStep;
+  readonly node: Node<"Activity">;
+  /** Filled in from the guards on the flows out of the step. */
+  readonly diagramLabels: Map<string, string>;
+}
+
+/** The workflow a diagram's process defines: the settings it names, and where they are exported. */
+interface ResolvedWorkflow {
+  readonly process: DiagramProcess;
+  readonly exportName: string;
+  readonly modulePath: string;
+  readonly settings: WorkflowSettings;
+}
+
 const list = (values: ReadonlyArray<string>): string => values.map((value) => `"${value}"`).join(", ");
 
 /** The BPMN start event each `jive:kind` of event is drawn as. */
@@ -28,7 +44,23 @@ const ACTIVITY_OF_KIND: Readonly<Record<StepKind, string>> = { code: "bpmn:Servi
 
 const formatIssue = SchemaIssue.makeFormatterDefault();
 
-const TIME_CYCLE = /^R\/P(?:(\d+)W|(\d+)D|T(?:(\d+)H|(\d+)M|(\d+)S))$/;
+/** How a `timeCycle` writes each period, around its count: `R/PT30M` is every 30 minutes. */
+const TIME_CYCLES = [
+  { unit: "week", before: "R/P", after: "W" },
+  { unit: "day", before: "R/P", after: "D" },
+  { unit: "hour", before: "R/PT", after: "H" },
+  { unit: "minute", before: "R/PT", after: "M" },
+  { unit: "second", before: "R/PT", after: "S" },
+] as const;
+
+const periodOf = (timeCycle: string) =>
+  Arr.findFirst(TIME_CYCLES, ({ unit, before, after }) => {
+    const count = timeCycle.slice(before.length, -after.length);
+    return timeCycle === before + count + after && /^\d+$/.test(count) ? Option.some({ unit, count: Number(count) }) : Option.none();
+  });
+
+/** The one item of a list that holds exactly one. */
+const only = <A>(items: ReadonlyArray<A>): Option.Option<A> => (items.length === 1 ? Arr.head(items) : Option.none());
 
 /**
  * Checks a BPMN workflow diagram against the definitions its package exports and, when every check passes, returns
@@ -44,24 +76,29 @@ export const validateWorkflowDiagram = (input: {
   const report = (at: { readonly id: string; readonly line: number }, message: string) =>
     diagnostics.push({ file: diagram.file, line: at.line, element: at.id, message });
   const nodesById = new Map(diagram.nodes.map((node) => [node.id, node]));
+  const nodeAt = (id: string) => Option.fromUndefinedOr(nodesById.get(id));
   const outgoing = (id: string) => diagram.flows.filter((flow) => flow.sourceId === id);
   const incoming = (id: string) => diagram.flows.filter((flow) => flow.targetId === id);
 
-  const maybeWorkflow = resolveWorkflow({ diagram, definitions, report });
+  const maybeResolved = resolveWorkflow({ diagram, definitions, report });
+  const maybeWorkflow = Option.map(maybeResolved, ({ settings }) => settings);
   const workflowName = Option.getOrElse(Option.flatMap(diagram.process, (process) => process.exportName), () => diagram.file);
   const taskFields = () => Option.map(maybeWorkflow, (workflow) => workflow.task.fields);
 
+  const indexExport = (exportName: string) => Option.fromUndefinedOr(definitions.indexExports.get(exportName));
   /** A workflow another diagram of this package defines wins over an export of the same name, since it is built from it. */
   const exportForStep = (
     exportName: string,
   ): Option.Option<ExportedValue | { readonly _tag: "DiagramWorkflow"; readonly endStates: ReadonlyArray<string>; readonly resumedEndStates: ReadonlyArray<string> }> => {
-    const diagramWorkflow = definitions.diagramWorkflows.get(exportName);
-    if (diagramWorkflow !== undefined) return Option.some({ _tag: "DiagramWorkflow", ...diagramWorkflow });
-    return Option.fromUndefinedOr(definitions.indexExports.get(exportName));
+    return Option.match(Option.fromUndefinedOr(definitions.diagramWorkflows.get(exportName)), {
+      onNone: () => indexExport(exportName),
+      onSome: (diagramWorkflow) => Option.some({ _tag: "DiagramWorkflow", ...diagramWorkflow }),
+    });
   };
 
-  const stepsByNode = new Map<string, WorkflowStep>();
-  const stepsByExport = new Map<string, { readonly step: WorkflowStep; readonly node: Node<"Activity">; readonly diagramLabels: Map<string, string> }>();
+  const stepsByNode = new Map<string, ResolvedStep>();
+  const stepsByExport = new Map<string, ResolvedStep>();
+  const stepAt = (nodeId: string) => Option.fromUndefinedOr(stepsByNode.get(nodeId));
   const resolveStep = (node: Node<"Activity">): void => {
     if (Option.isNone(node.kind) || Option.isNone(node.exportName)) {
       report(node, `this step has no jive:kind and jive:export, so nothing runs it: jive:kind is "code", "agent" or "workflow"`);
@@ -77,9 +114,10 @@ export const validateWorkflowDiagram = (input: {
       return;
     }
     const exportName = node.exportName.value;
-    const existing = stepsByExport.get(exportName);
-    if (existing !== undefined) {
-      report(node, `the step ${exportName} is already element ${existing.node.id} at line ${existing.node.line}; a step appears once in a workflow`);
+    const maybeExisting = Option.fromUndefinedOr(stepsByExport.get(exportName));
+    if (Option.isSome(maybeExisting)) {
+      const existing = maybeExisting.value.node;
+      report(node, `the step ${exportName} is already element ${existing.id} at line ${existing.line}; a step appears once in a workflow`);
       return;
     }
     const maybeExported = exportForStep(exportName);
@@ -116,7 +154,7 @@ export const validateWorkflowDiagram = (input: {
       }
     }
     if (exported._tag === "RunnableStep" && Option.isSome(maybeWorkflow)) {
-      const declared = Object.keys(maybeWorkflow.value.resources ?? {});
+      const declared = Object.keys(maybeWorkflow.value.resources);
       const undeclared = exported.resources.filter((name) => !declared.includes(name));
       if (undeclared.length > 0) {
         report(node, `${workflowName} › ${exportName} uses the resource ${list(undeclared)}, which the workflow doesn't declare; it declares ${declared.length === 0 ? "none" : list(declared)}`);
@@ -139,15 +177,15 @@ export const validateWorkflowDiagram = (input: {
         report(node, "jive:returns copies a sub-workflow task's fields onto this task when it ends, so only a workflow step without jive:each has it");
         return;
       }
-      const parentFields = taskFields();
-      const childFields = exported._tag === "BuiltWorkflow" ? Option.some(exported.task.fields) : Option.none();
+      const maybeParentFields = taskFields();
+      const maybeChildFields = exported._tag === "BuiltWorkflow" ? Option.some(exported.task.fields) : Option.none();
       for (const field of returns) {
-        if (Option.isSome(parentFields) && !parentFields.value.has(field)) {
-          report(node, `jive:returns names "${field}", which the workflow's task doesn't have; its fields are ${list([...parentFields.value.keys()])}`);
+        if (Option.isSome(maybeParentFields) && !maybeParentFields.value.has(field)) {
+          report(node, `jive:returns names "${field}", which the workflow's task doesn't have; its fields are ${list([...maybeParentFields.value.keys()])}`);
           return;
         }
-        if (Option.isSome(childFields) && !childFields.value.has(field)) {
-          report(node, `jive:returns names "${field}", which ${exportName}'s task doesn't have; its fields are ${list([...childFields.value.keys()])}`);
+        if (Option.isSome(maybeChildFields) && !maybeChildFields.value.has(field)) {
+          report(node, `jive:returns names "${field}", which ${exportName}'s task doesn't have; its fields are ${list([...maybeChildFields.value.keys()])}`);
           return;
         }
       }
@@ -160,18 +198,18 @@ export const validateWorkflowDiagram = (input: {
       }
       const maybeFields = taskFields();
       if (Option.isSome(maybeFields)) {
-        const field = maybeFields.value.get(maybeEach.value);
-        if (field === undefined) {
+        const maybeField = Option.fromUndefinedOr(maybeFields.value.get(maybeEach.value));
+        if (Option.isNone(maybeField)) {
           report(node, `the workflow's task has no field "${maybeEach.value}"; its fields are ${list([...maybeFields.value.keys()])}`);
           return;
         }
-        if (!field.list) {
+        if (!maybeField.value.list) {
           report(node, `the task field "${maybeEach.value}" isn't a list, so jive:each can't make one task per entry`);
           return;
         }
       }
     }
-    let collect: Option.Option<{ readonly endState: string; readonly into: string }> = Option.none();
+    let maybeCollect: Option.Option<{ readonly endState: string; readonly into: string }> = Option.none();
     if (Option.isSome(node.collect) || Option.isSome(node.collectWhen)) {
       if (Option.isNone(node.collect) || Option.isNone(node.collectWhen)) {
         report(node, "jive:collect names the list field and jive:collectWhen the sub-workflow's end state whose tasks it collects, so a step has both or neither");
@@ -185,12 +223,12 @@ export const validateWorkflowDiagram = (input: {
       const endState = node.collectWhen.value;
       const maybeFields = taskFields();
       if (Option.isSome(maybeFields)) {
-        const field = maybeFields.value.get(into);
-        if (field === undefined) {
+        const maybeField = Option.fromUndefinedOr(maybeFields.value.get(into));
+        if (Option.isNone(maybeField)) {
           report(node, `jive:collect names "${into}", which the workflow's task doesn't have; its fields are ${list([...maybeFields.value.keys()])}`);
           return;
         }
-        if (!field.list) {
+        if (!maybeField.value.list) {
           report(node, `the task field "${into}" isn't a list, so jive:collect can't append to it`);
           return;
         }
@@ -199,7 +237,7 @@ export const validateWorkflowDiagram = (input: {
         report(node, `jive:collectWhen names "${endState}", which isn't an end state of ${exportName}; its end states are ${list([...exported.endStates])}`);
         return;
       }
-      collect = Option.some({ endState, into });
+      maybeCollect = Option.some({ endState, into });
     }
     const diagramLabels = new Map<string, string>();
     const common = { exportName, label: Option.getOrElse(node.name, () => exportName), line: node.line, diagramLabels };
@@ -207,7 +245,7 @@ export const validateWorkflowDiagram = (input: {
       exported._tag === "RunnableStep"
         ? {
             ...common, kind: exported.kind, endStates: exported.endStates,
-            outcomeLabels: exported.outcomeLabels, modelGroup: exported.modelGroup, activity: exported.activity,
+            maybeOutcomeLabels: exported.maybeOutcomeLabels, maybeModelGroup: exported.maybeModelGroup, maybeActivity: exported.maybeActivity,
           }
         : {
             ...common,
@@ -218,24 +256,25 @@ export const validateWorkflowDiagram = (input: {
             endStates: Option.isSome(maybeEach) ? [EACH_STEP_END_STATE] : exported.endStates,
             resumedEndStates: Option.isSome(maybeEach) ? [] : exported.resumedEndStates,
             returns,
-            collect,
+            collect: maybeCollect,
           };
     if (step.endStates.length === 0) {
       report(node, `${workflowName}: step ${exportName} has no outcomes`);
       return;
     }
-    if (step.kind !== "workflow" && step.outcomeLabels) {
-      for (const id of step.outcomeLabels.keys()) {
+    if (step.kind !== "workflow" && Option.isSome(step.maybeOutcomeLabels)) {
+      for (const id of step.maybeOutcomeLabels.value.keys()) {
         if (!step.endStates.includes(id)) report(node, `${workflowName}: step ${exportName} labels unknown outcome "${id}"`);
       }
     }
-    stepsByNode.set(node.id, step);
-    stepsByExport.set(exportName, { step, node, diagramLabels });
+    const resolved: ResolvedStep = { step, node, diagramLabels };
+    stepsByNode.set(node.id, resolved);
+    stepsByExport.set(exportName, resolved);
   };
 
   const resolveEvent = (node: Node<"StartEvent">): Option.Option<WorkflowEvent> => {
-    const title = node.name;
-    if (Option.isSome(title) && !title.value.trim()) report(node, `${workflowName}: a start event's name cannot be blank`);
+    const maybeTitle = node.name;
+    if (Option.isSome(maybeTitle) && !maybeTitle.value.trim()) report(node, `${workflowName}: a start event's name cannot be blank`);
     if (Option.isNone(node.kind)) {
       report(node, `this start event has no jive:kind, so no event starts it: jive:kind is "task", "change", "timer" or "request"`);
       return Option.none();
@@ -257,11 +296,11 @@ export const validateWorkflowDiagram = (input: {
       report(node, `jive:resumes moves a task's waiting flows back when a field changes, so only a jive:kind="change" start event has it; this one is jive:kind="${kind}"`);
       return Option.none();
     }
-    const source = Option.map(Option.all([node.resource, node.eventTypes]), ([resource, names]) => ({
+    const maybeSource = Option.map(Option.all([node.resource, node.eventTypes]), ([resource, names]) => ({
       resource: resource.trim(), eventTypes: names.split(/\s+/).filter(Boolean),
     }));
     if ((Option.isSome(node.resource) || Option.isSome(node.eventTypes)) &&
-      (kind !== "task" && kind !== "request" || Option.isNone(source) || !source.value.resource || !source.value.eventTypes.length)) {
+      (kind !== "task" && kind !== "request" || Option.isNone(maybeSource) || !maybeSource.value.resource || !maybeSource.value.eventTypes.length)) {
       report(node, "only a task or request start event accepts a source, with both jive:resource and jive:eventTypes");
       return Option.none();
     }
@@ -272,16 +311,16 @@ export const validateWorkflowDiagram = (input: {
           return Option.none();
         }
         const schemaExport = node.schema.value;
-        const exported = definitions.indexExports.get(schemaExport);
-        if (exported === undefined || exported._tag !== "TaskSchema") {
+        const maybeExported = indexExport(schemaExport);
+        if (Option.isNone(maybeExported) || maybeExported.value._tag !== "TaskSchema") {
           report(node, `${definitions.indexModulePath} exports no task schema named ${schemaExport}`);
           return Option.none();
         }
-        if (Option.isSome(maybeWorkflow) && exported.fieldsSchema !== maybeWorkflow.value.fieldsSchema) {
+        if (Option.isSome(maybeWorkflow) && maybeExported.value.fieldsSchema !== maybeWorkflow.value.fieldsSchema) {
           report(node, `${schemaExport} isn't the task schema of this workflow, whose settings name another`);
           return Option.none();
         }
-        return Option.some({ kind: "task", id: "task", title, line: node.line, source });
+        return Option.some({ kind: "task", id: "task", title: maybeTitle, line: node.line, source: maybeSource });
       }
       case "change": {
         if (Option.isNone(node.field)) {
@@ -298,56 +337,52 @@ export const validateWorkflowDiagram = (input: {
           report(node, `jive:resumes names the end state "${node.resumes.value}", which the workflow doesn't declare; it declares ${list(maybeWorkflow.value.endStates)}`);
           return Option.none();
         }
-        return Option.some({ kind: "change", id: `change.${field}`, title, field, resumes: node.resumes, line: node.line });
+        return Option.some({ kind: "change", id: `change.${field}`, title: maybeTitle, field, resumes: node.resumes, line: node.line });
       }
       case "timer": {
-        const cycle = TIME_CYCLE.exec(Option.getOrElse(node.timeCycle, () => ""));
-        if (cycle === null) {
+        const maybePeriod = Option.flatMap(node.timeCycle, periodOf);
+        if (Option.isNone(maybePeriod)) {
           report(node, `a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M, R/PT30S or R/P1W; this one has ${Option.match(node.timeCycle, { onNone: () => "none", onSome: (text) => `"${text}"` })}`);
           return Option.none();
         }
         const decodeTurn = (fields: unknown) =>
-          Option.map(maybeWorkflow, (workflow) => Schema.decodeUnknownResult(workflow.fieldsSchema as Schema.Codec<unknown>)(fields, { onExcessProperty: "error" }));
+          Option.map(maybeWorkflow, (workflow) => Schema.decodeUnknownResult(workflow.fieldsSchema)(fields, { onExcessProperty: "error" }));
         if (Option.isSome(node.turn)) {
           const turnExport = node.turn.value;
-          const exported = definitions.indexExports.get(turnExport);
-          if (exported === undefined) {
+          const maybeExported = indexExport(turnExport);
+          if (Option.isNone(maybeExported)) {
             report(node, `${definitions.indexModulePath} exports nothing named ${turnExport}, which jive:turn names as the timer's turn fields`);
             return Option.none();
           }
-          if (exported._tag !== "NotADefinition" || typeof exported.value !== "object" || exported.value === null || Array.isArray(exported.value)) {
+          const exported = maybeExported.value;
+          if (exported._tag !== "NotADefinition" || !Predicate.isObject(exported.value)) {
             report(node, `jive:turn names ${turnExport}, which isn't an object of the turn task's fields`);
             return Option.none();
           }
-          const fromTurn = decodeTurn(exported.value);
-          if (Option.isSome(fromTurn) && Result.isFailure(fromTurn.value)) {
-            report(node, `the task schema can't make the timer's turn task from ${turnExport}: ${formatIssue(fromTurn.value.failure.issue)}`);
+          const maybeFromTurn = decodeTurn(exported.value);
+          if (Option.isSome(maybeFromTurn) && Result.isFailure(maybeFromTurn.value)) {
+            report(node, `the task schema can't make the timer's turn task from ${turnExport}: ${formatIssue(maybeFromTurn.value.failure.issue)}`);
             return Option.none();
           }
         } else {
-          const fromDefaults = decodeTurn({});
-          if (Option.isSome(fromDefaults) && Result.isFailure(fromDefaults.value)) {
-            report(node, `a timer creates its task from the task schema's defaults, so every field needs one, or jive:turn names an export holding the turn task's fields; decoding {} fails: ${formatIssue(fromDefaults.value.failure.issue)}`);
+          const maybeFromDefaults = decodeTurn({});
+          if (Option.isSome(maybeFromDefaults) && Result.isFailure(maybeFromDefaults.value)) {
+            report(node, `a timer creates its task from the task schema's defaults, so every field needs one, or jive:turn names an export holding the turn task's fields; decoding {} fails: ${formatIssue(maybeFromDefaults.value.failure.issue)}`);
             return Option.none();
           }
         }
-        const period =
-          cycle[1] !== undefined ? { count: Number(cycle[1]), unit: "week" as const }
-          : cycle[2] !== undefined ? { count: Number(cycle[2]), unit: "day" as const }
-          : cycle[3] !== undefined ? { count: Number(cycle[3]), unit: "hour" as const }
-          : cycle[4] !== undefined ? { count: Number(cycle[4]), unit: "minute" as const }
-          : { count: Number(cycle[5]), unit: "second" as const };
+        const { count, unit } = maybePeriod.value;
         return Option.some({
           kind: "timer",
-          title,
-          id: `timer.${period.count}.${period.unit}`,
-          everyMs: period.count * MILLISECONDS_PER[period.unit],
+          title: maybeTitle,
+          id: `timer.${count}.${unit}`,
+          everyMs: count * MILLISECONDS_PER[unit],
           turn: node.turn,
           line: node.line,
         });
       }
       case "request":
-        return Option.some({ kind: "request", id: "request", title, line: node.line, source });
+        return Option.some({ kind: "request", id: "request", title: maybeTitle, line: node.line, source: maybeSource });
       case "list": {
         if (Option.isNone(node.key) || Option.isNone(node.leftAs)) {
           report(node, "a list start event names the field that keys its items in jive:key, and the end state of a task whose item left the list in jive:leftAs");
@@ -363,12 +398,12 @@ export const validateWorkflowDiagram = (input: {
           report(node, `jive:leftAs names the end state "${node.leftAs.value}", which the workflow doesn't declare; it declares ${list(maybeWorkflow.value.endStates)}`);
           return Option.none();
         }
-        return Option.some({ kind: "list", id: "list", title, key, leftAs: node.leftAs.value, line: node.line });
+        return Option.some({ kind: "list", id: "list", title: maybeTitle, key, leftAs: node.leftAs.value, line: node.line });
       }
     }
   };
 
-  const events = new Map<string, WorkflowEvent>();
+  const events: Array<{ readonly event: WorkflowEvent; readonly node: Node<"StartEvent"> }> = [];
   for (const node of diagram.nodes) {
     switch (node._tag) {
       case "Activity":
@@ -378,12 +413,13 @@ export const validateWorkflowDiagram = (input: {
         for (const flow of incoming(node.id)) report(flow, `a flow can't lead into the start event ${node.id}`);
         const maybeEvent = resolveEvent(node);
         if (Option.isNone(maybeEvent)) break;
-        const duplicate = [...events.entries()].find(([, event]) => event.id === maybeEvent.value.id);
-        if (duplicate !== undefined) {
-          report(node, `the start event ${duplicate[0]} already starts a flow on the same event`);
+        const event = maybeEvent.value;
+        const maybeDuplicate = Arr.findFirst(events, (other) => other.event.id === event.id);
+        if (Option.isSome(maybeDuplicate)) {
+          report(node, `the start event ${maybeDuplicate.value.node.id} already starts a flow on the same event`);
           break;
         }
-        events.set(node.id, maybeEvent.value);
+        events.push({ event, node });
         break;
       }
       case "EndEvent":
@@ -404,42 +440,53 @@ export const validateWorkflowDiagram = (input: {
     }
   }
 
-  if (Option.isSome(maybeWorkflow) && Option.isSome(diagram.process)) {
-    const { resources, modelGroups, invalidGroups } = maybeWorkflow.value;
-    const steps = [...stepsByExport.values()].flatMap(({ step, node }) =>
-      step.kind === "workflow" ? [] : [{ id: step.exportName, node, kind: step.kind, activity: step.activity, modelGroup: step.modelGroup }],
-    );
-    const assignments = steps.filter(({ modelGroup }) => modelGroup === undefined || !invalidGroups.has(modelGroup));
+  if (Option.isSome(maybeResolved)) {
+    const { process, settings: { resources, modelGroups, invalidGroups } } = maybeResolved.value;
+    const steps = [...stepsByExport.values()].flatMap(({ step, node }) => (step.kind === "workflow" ? [] : [{ step, node }]));
+    const usersOf = (group: string) => steps.filter(({ step }) => Option.contains(step.maybeModelGroup, group));
+    const declarationProblems = modelGroupDeclarationProblems({
+      resources,
+      modelGroups: Record.map(modelGroups, (group) => encodeModelGroup(group)),
+      steps: steps
+        .filter(({ step }) => !Option.exists(step.maybeModelGroup, (group) => invalidGroups.has(group)))
+        .map(({ step }) => ({ id: step.exportName, kind: step.kind, ...encodeModelUse({ activity: step.maybeActivity, modelGroup: step.maybeModelGroup }) })),
+    });
     const problems = [
-      ...modelGroupDeclarationProblems({ resources, modelGroups, steps: assignments }),
-      ...[...invalidGroups].map(([group, reason]) => ({ group, step: undefined, message: `model group ${group}: ${reason}` })),
+      // The platform names the step a problem is in, or else the group.
+      ...declarationProblems.map((problem) => ({
+        message: problem.message,
+        affected: Option.match(Option.fromUndefinedOr(problem.step), {
+          onNone: () => Option.toArray(Option.fromUndefinedOr(problem.group)).flatMap(usersOf),
+          onSome: (id) => steps.filter(({ step }) => step.exportName === id),
+        }),
+      })),
+      ...[...invalidGroups].map(([group, reason]) => ({ message: `model group ${group}: ${reason}`, affected: usersOf(group) })),
     ];
-    for (const problem of problems) {
-      const affected = steps.filter(({ id, modelGroup }) => problem.step !== undefined ? id === problem.step : modelGroup === problem.group);
-      if (!affected.length) report(diagram.process.value, `${workflowName}: ${problem.message}`);
-      for (const { id, node } of affected) report(node, `${workflowName} › ${id}: ${problem.message}`);
+    for (const { message, affected } of problems) {
+      if (affected.length === 0) report(process, `${workflowName}: ${message}`);
+      for (const { step, node } of affected) report(node, `${workflowName} › ${step.exportName}: ${message}`);
     }
   }
 
   /** Where a flow leads, passing through gateways that only join flows. */
   const targetOf = (flow: DiagramFlow, joinsPassed: ReadonlySet<string> = new Set()): Option.Option<LineTarget> => {
-    const node = nodesById.get(flow.targetId);
-    if (node === undefined) return Option.none();
+    const maybeNode = nodeAt(flow.targetId);
+    if (Option.isNone(maybeNode)) return Option.none();
+    const node = maybeNode.value;
     switch (node._tag) {
       case "Activity":
-        return Option.map(Option.fromUndefinedOr(stepsByNode.get(node.id)), (step) => ({ _tag: "Step", step: step.exportName }));
+        return Option.map(stepAt(node.id), ({ step }) => ({ _tag: "Step", step: step.exportName }));
       case "EndEvent":
         return Option.map(node.end, (endState) => ({ _tag: "WorkflowEnd", endState }));
       case "ExclusiveGateway": {
         if (Option.isSome(node.ends)) return Option.none();
-        const onward = outgoing(node.id);
-        const next = onward[0];
-        if (onward.length !== 1 || next === undefined) return Option.none();
+        const maybeNext = only(outgoing(node.id));
+        if (Option.isNone(maybeNext)) return Option.none();
         if (joinsPassed.has(node.id)) {
           report(node, "these gateways only join flows and lead back to themselves without a step in between");
           return Option.none();
         }
-        return targetOf(next, new Set([...joinsPassed, node.id]));
+        return targetOf(maybeNext.value, new Set([...joinsPassed, node.id]));
       }
       case "StartEvent":
       case "Unsupported":
@@ -447,21 +494,32 @@ export const validateWorkflowDiagram = (input: {
     }
   };
 
+  /** The decision a flow leads into: a gateway that names, in `jive:ends`, the step whose end states it branches on. */
+  const decisionAfter = (flow: DiagramFlow) =>
+    Option.flatMap(nodeAt(flow.targetId), (node) =>
+      node._tag === "ExclusiveGateway" ? Option.map(node.ends, (decidedStep) => ({ node, decidedStep })) : Option.none(),
+    );
+
   /**
    * Whether a flow is the line out of a step's end state: a flow out of a step's decision, or the one flow out of a step
    * with one end state. A flow out of a step the validator couldn't resolve counts as one, since that step is reported.
    */
   const leavesAStepEndState = (flow: DiagramFlow): boolean => {
-    const source = nodesById.get(flow.sourceId);
-    if (source?._tag === "ExclusiveGateway") return Option.isSome(source.ends);
-    if (source?._tag !== "Activity") return false;
-    const target = nodesById.get(flow.targetId);
-    if (target?._tag === "ExclusiveGateway" && Option.isSome(target.ends)) return false;
-    const step = stepsByNode.get(source.id);
-    return step === undefined || step.endStates.length === 1;
+    const maybeSource = nodeAt(flow.sourceId);
+    if (Option.isNone(maybeSource)) return false;
+    const source = maybeSource.value;
+    if (source._tag === "ExclusiveGateway") return Option.isSome(source.ends);
+    if (source._tag !== "Activity" || Option.isSome(decisionAfter(flow))) return false;
+    return Option.match(stepAt(source.id), {
+      onNone: () => true,
+      onSome: ({ step }) => step.endStates.length === 1,
+    });
   };
 
   for (const flow of diagram.flows) {
+    for (const { verb, id } of [{ verb: "starts at", id: flow.sourceId }, { verb: "leads to", id: flow.targetId }]) {
+      if (Option.isNone(nodeAt(id))) report(flow, `this flow ${verb} "${id}", which isn't an event, step or gateway of the workflow's process, so no task can travel it`);
+    }
     if (Option.isSome(flow.guard) && (!flow.guard.value.trim() || !leavesAStepEndState(flow))) {
       report(flow, "jive:guard must label a flow out of a step's end state with a nonempty condition");
     }
@@ -500,9 +558,9 @@ export const validateWorkflowDiagram = (input: {
     } else if (!step.endStates.includes(giveUp)) {
       problems.push(`jive:giveUp names "${giveUp}", which isn't an end state of step ${step.exportName}; it declares ${list(step.endStates)}`);
     } else {
-      const giveUpFlow = input.flowsOfStep.get(giveUp);
-      if (giveUpFlow !== undefined && Option.isSome(giveUpFlow.limit)) {
-        problems.push(`jive:giveUp names "${giveUp}", whose own flow ${giveUpFlow.id} has a jive:limit too; a flow past its limit gives up through an end state whose flow has none`);
+      const maybeGiveUpFlow = Option.fromUndefinedOr(input.flowsOfStep.get(giveUp));
+      if (Option.isSome(maybeGiveUpFlow) && Option.isSome(maybeGiveUpFlow.value.limit)) {
+        problems.push(`jive:giveUp names "${giveUp}", whose own flow ${maybeGiveUpFlow.value.id} has a jive:limit too; a flow past its limit gives up through an end state whose flow has none`);
       }
     }
     for (const problem of problems) report(flow, problem);
@@ -510,44 +568,52 @@ export const validateWorkflowDiagram = (input: {
   };
 
   const lines: Array<WorkflowLine> = [];
-  const connect = (input: { readonly from: WorkflowLine["from"]; readonly flow: DiagramFlow; readonly limit: Option.Option<LineLimit> }) =>
-    Option.match(targetOf(input.flow), {
-      onNone: () => undefined,
-      onSome: (to) => {
-        const { from, flow, limit } = input;
-        if (from._tag === "StepEnd" && Option.isSome(flow.guard)) {
-          const owner = stepsByExport.get(from.step);
-          if (owner && owner.step.kind !== "workflow" && owner.step.outcomeLabels?.has(from.endState)) {
-            report(flow, `${workflowName} › ${from.step}: outcome "${from.endState}" already has a label in code, remove jive:guard`);
-          } else {
-            owner?.diagramLabels.set(from.endState, flow.guard.value);
-          }
-        }
-        lines.push({ from, to, limit, line: nodesById.get(flow.targetId)?.line ?? flow.line });
-      },
-    });
+  /** Adds the line a flow draws, and says whether it did: what keeps a flow from leading to a step or end state is reported on its own. */
+  const connect = (input: { readonly from: WorkflowLine["from"]; readonly flow: DiagramFlow; readonly limit: Option.Option<LineLimit> }): boolean => {
+    const maybeLine = Option.map(Option.all({ to: targetOf(input.flow), target: nodeAt(input.flow.targetId) }), ({ to, target }) =>
+      ({ from: input.from, to, limit: input.limit, line: target.line }),
+    );
+    lines.push(...Option.toArray(maybeLine));
+    return Option.isSome(maybeLine);
+  };
+  /** Adds the line out of a step's end state, whose flow may label that end state with its guard. */
+  const connectStep = (input: { readonly resolved: ResolvedStep; readonly endState: string; readonly flow: DiagramFlow; readonly limit: Option.Option<LineLimit> }): void => {
+    const { resolved: { step, diagramLabels }, endState, flow } = input;
+    const connected = connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow, limit: input.limit });
+    if (!connected || Option.isNone(flow.guard)) return;
+    if (step.kind !== "workflow" && Option.exists(step.maybeOutcomeLabels, (labels) => labels.has(endState))) {
+      report(flow, `${workflowName} › ${step.exportName}: outcome "${endState}" already has a label in code, remove jive:guard`);
+      return;
+    }
+    diagramLabels.set(endState, flow.guard.value);
+  };
 
-  for (const [nodeId, event] of events) {
-    const node = nodesById.get(nodeId);
-    const flows = outgoing(nodeId);
-    const flow = flows[0];
-    if (node === undefined) continue;
-    if (flows.length !== 1 || flow === undefined) {
+  for (const { event, node } of events) {
+    const flows = outgoing(node.id);
+    const maybeFlow = only(flows);
+    if (Option.isNone(maybeFlow)) {
       report(node, `a start event has one flow out; this one has ${flows.length}`);
       continue;
     }
-    connect({ from: { _tag: "Event", event: event.id }, flow, limit: Option.none() });
+    connect({ from: { _tag: "Event", event: event.id }, flow: maybeFlow.value, limit: Option.none() });
   }
 
-  for (const [nodeId, step] of stepsByNode) {
-    const node = nodesById.get(nodeId);
-    if (node === undefined) continue;
-    const flows = outgoing(nodeId);
-    const only = flows[0];
-    const decision = only === undefined ? undefined : nodesById.get(only.targetId);
-    if (flows.length === 1 && decision?._tag === "ExclusiveGateway" && Option.isSome(decision.ends)) {
+  for (const resolved of stepsByNode.values()) {
+    const { step, node } = resolved;
+    const flows = outgoing(node.id);
+    const maybeFlow = only(flows);
+    if (Option.isNone(maybeFlow)) {
+      report(node, flows.length === 0
+        ? `end states ${list(step.endStates)} of step ${step.exportName} have nowhere to go: no flow leaves the step`
+        : `a step has one flow out; to branch on its end states, lead it into an exclusive gateway with jive:ends="${step.exportName}"`);
+      continue;
+    }
+    const flow = maybeFlow.value;
+    const maybeDecision = decisionAfter(flow);
+    if (Option.isSome(maybeDecision)) {
+      const { node: decision, decidedStep } = maybeDecision.value;
       // The check of every decision's one flow in, below, reports a decision this step doesn't own.
-      if (decision.ends.value !== step.exportName) continue;
+      if (decidedStep !== step.exportName) continue;
       const covered = new Map<string, DiagramFlow>();
       for (const branch of outgoing(decision.id)) {
         if (Option.isNone(branch.name)) {
@@ -563,16 +629,16 @@ export const validateWorkflowDiagram = (input: {
           report(branch, `step ${step.exportName} has no end state "${endState}"; it declares ${list(step.endStates)}`);
           continue;
         }
-        const coveredBy = covered.get(endState);
-        if (coveredBy !== undefined) {
-          report(branch, `end state "${endState}" of step ${step.exportName} already leaves through flow ${coveredBy.id}`);
+        const maybeCoveredBy = Option.fromUndefinedOr(covered.get(endState));
+        if (Option.isSome(maybeCoveredBy)) {
+          report(branch, `end state "${endState}" of step ${step.exportName} already leaves through flow ${maybeCoveredBy.value.id}`);
           continue;
         }
         covered.set(endState, branch);
       }
       for (const [endState, branch] of covered) {
-        const limit = limitOf({ step, endState, flow: branch, flowsOfStep: covered });
-        connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow: branch, limit });
+        const maybeLimit = limitOf({ step, endState, flow: branch, flowsOfStep: covered });
+        connectStep({ resolved, endState, flow: branch, limit: maybeLimit });
       }
       for (const endState of step.endStates) {
         if (!covered.has(endState)) {
@@ -581,21 +647,13 @@ export const validateWorkflowDiagram = (input: {
       }
       continue;
     }
-    if (flows.length === 0 || only === undefined) {
-      report(node, `end states ${list(step.endStates)} of step ${step.exportName} have nowhere to go: no flow leaves the step`);
-      continue;
-    }
-    if (flows.length > 1) {
-      report(node, `a step has one flow out; to branch on its end states, lead it into an exclusive gateway with jive:ends="${step.exportName}"`);
-      continue;
-    }
-    const [endState, ...more] = step.endStates;
-    if (endState === undefined || more.length > 0) {
+    const maybeEndState = only(step.endStates);
+    if (Option.isNone(maybeEndState)) {
       report(node, `end states ${list(step.endStates)} of step ${step.exportName} have nowhere to go: a step with more than one end state leads into an exclusive gateway with jive:ends="${step.exportName}", with a flow named by each`);
       continue;
     }
-    const limit = limitOf({ step, endState, flow: only, flowsOfStep: new Map([[endState, only]]) });
-    connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow: only, limit });
+    const endState = maybeEndState.value;
+    connectStep({ resolved, endState, flow, limit: limitOf({ step, endState, flow, flowsOfStep: new Map([[endState, flow]]) }) });
   }
 
   for (const node of diagram.nodes) {
@@ -607,29 +665,29 @@ export const validateWorkflowDiagram = (input: {
       continue;
     }
     if (!stepsByExport.has(decidedStep)) continue;
-    const flowsIn = incoming(node.id);
-    if (flowsIn.length !== 1 || stepsByNode.get(flowsIn[0]?.sourceId ?? "")?.exportName !== decidedStep) {
+    const maybeStepBefore = Option.flatMap(only(incoming(node.id)), (flow) => stepAt(flow.sourceId));
+    if (!Option.exists(maybeStepBefore, ({ step }) => step.exportName === decidedStep)) {
       report(node, `the decision on ${decidedStep} comes right after it: its one flow in comes from that step`);
     }
   }
 
-  if (diagram.nodes.every((node) => node._tag !== "StartEvent")) {
-    Option.map(diagram.process, (process) => report(process, "the workflow has no start event, so nothing ever runs it"));
+  if (Option.isSome(diagram.process) && diagram.nodes.every((node) => node._tag !== "StartEvent")) {
+    report(diagram.process.value, "the workflow has no start event, so nothing ever runs it");
   }
-  if (diagnostics.length > 0 || Option.isNone(maybeWorkflow) || Option.isNone(diagram.process)) return Result.fail(diagnostics);
+  if (diagnostics.length > 0 || Option.isNone(maybeResolved)) return Result.fail(diagnostics);
   for (const { step, node } of stepsByExport.values()) {
     if (!lines.some((line) => line.to._tag === "Step" && line.to.step === step.exportName)) {
       report(node, `step ${step.exportName} is never reached: no event or end state leads to it`);
     }
   }
   if (diagnostics.length > 0) return Result.fail(diagnostics);
-  const process = diagram.process.value;
+  const { process, exportName, modulePath, settings } = maybeResolved.value;
   return Result.succeed({
     source: diagram.file,
     title: process.name,
-    workflow: { exportName: Option.getOrElse(process.exportName, () => ""), modulePath: Option.getOrElse(process.modulePath, () => "") },
-    endStates: maybeWorkflow.value.endStates,
-    events: [...events.values()],
+    workflow: { exportName, modulePath },
+    endStates: settings.endStates,
+    events: events.map(({ event }) => event),
     steps: [...stepsByExport.values()].map(({ step }) => step),
     lines,
     description: process.documentation,
@@ -640,7 +698,7 @@ const resolveWorkflow = (input: {
   readonly diagram: WorkflowDiagram;
   readonly definitions: PackageDefinitions;
   readonly report: (at: { readonly id: string; readonly line: number }, message: string) => void;
-}): Option.Option<WorkflowSettings> => {
+}): Option.Option<ResolvedWorkflow> => {
   const { diagram, definitions, report } = input;
   if (Option.isNone(diagram.process)) return Option.none();
   const process = diagram.process.value;
@@ -650,20 +708,26 @@ const resolveWorkflow = (input: {
   }
   const exportName = process.exportName.value;
   const modulePath = process.modulePath.value;
-  const module = definitions.workflowModules.get(modulePath);
-  if (module === undefined || module._tag === "NotLoadable") {
-    report(process, `the module "${modulePath}" can't be loaded${module === undefined ? "" : `: ${module.reason}`}`);
+  const maybeModule = Option.fromUndefinedOr(definitions.workflowModules.get(modulePath));
+  if (Option.isNone(maybeModule)) {
+    report(process, `the module "${modulePath}" can't be loaded`);
     return Option.none();
   }
-  const exported = module.exports.get(exportName);
-  if (exported === undefined) {
+  const module = maybeModule.value;
+  if (module._tag === "NotLoadable") {
+    report(process, `the module "${modulePath}" can't be loaded: ${module.reason}`);
+    return Option.none();
+  }
+  const maybeExported = Option.fromUndefinedOr(module.exports.get(exportName));
+  if (Option.isNone(maybeExported)) {
     report(process, `"${modulePath}" exports nothing named ${exportName}`);
     return Option.none();
   }
+  const exported = maybeExported.value;
   if (exported._tag !== "WorkflowSettings") {
     const reason = exported._tag === "NotADefinition" ? exported.reason : "expected { task, endStates, budgets }";
     report(process, `the export ${exportName} of "${modulePath}" isn't a workflow's settings: ${reason}`);
     return Option.none();
   }
-  return Option.some(exported);
+  return Option.some({ process, exportName, modulePath, settings: exported });
 };

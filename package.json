@@ -3,18 +3,18 @@
   "license": "MIT",
   "name": "jive-abstract-agentic-workflow",
   "description": "The Jive abstract that agentic workflow packages extend: it reads a workflow's BPMN 2.0 diagram, validates it against the Effect steps the package exports, and compiles both into the workflow the Convex component runs.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "type": "module",
   "dependencies": {
     "@effect/platform-bun": "^4.1.7",
     "bpmn-moddle": "10.3.1",
-    "jive-abstract-abstraction": "0.1.0",
-    "jive-abstract-library": "0.17.0"
+    "jive-abstract-abstraction": "0.4.1",
+    "jive-abstract-library": "0.19.0"
   },
   "scripts": {
     "jive:cicd:get-config": "jive-abstraction cicd get-config",
     "jive:cicd:build": "jive-abstraction cicd build",
-    "jive:cicd:audit": "tsc --noEmit -p tsconfig.json && bun test src",
+    "jive:cicd:audit": "jive-library cicd audit",
     "jive:cicd:deploy:plan": "jive-abstraction cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-abstraction cicd upload-artifacts",
     "jive:cicd:deploy": "jive-abstraction cicd deploy",
@@ -45,7 +45,7 @@
     },
     "library": {
       "daemons": [],
-      "copy": ["README.md"],
+      "copy": ["README.md", "tsconfig.json"],
       "provisionWithJive": null
     },
     "abstract": {
@@ -66,6 +66,7 @@
     "@types/bun": "^1.4.5",
     "convex": "^1.51.1",
     "effect": "4.1.7",
+    "jive-abstract-agentic-workflow": "file:.",
     "typescript": "^5.9.3"
   }
 }

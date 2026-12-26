@@ -1,4 +1,4 @@
-import { Data, Effect, FileSystem, Option, Path, Result, Schema } from "effect";
+import { Data, Effect, FileSystem, Option, Path, pipe, Result, Schema } from "effect";
 import { emitPackageWorkflowNames, emitPackageWorkflows } from "./emit-package-workflows";
 import { emitWorkflowDefinition, type GeneratedFile } from "./emit-workflow-definition";
 import { decodeExportedValue, type ModuleExports, type PackageDefinitions } from "./definitions/definitions";
@@ -55,7 +55,7 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
   const manifest = yield* fileSystem.readFileString(path.join(input.packageRoot, "package.json")).pipe(
     Effect.flatMap(Schema.decodeEffect(WorkflowManifest)),
   );
-  const sourcePackage = workflowPackageOf({ manifest, maybeGitRemoteUrl: input.maybeGitRemoteUrl });
+  const maybeSourcePackage = Option.some(workflowPackageOf({ manifest, maybeGitRemoteUrl: input.maybeGitRemoteUrl }));
   const workflowsFolder = path.join(input.packageRoot, WORKFLOWS_FOLDER);
   const diagramFiles = (yield* fileSystem.readDirectory(workflowsFolder)).filter((name) => name.endsWith(".bpmn")).sort();
   const parsed = yield* Effect.forEach(diagramFiles, (name) =>
@@ -79,13 +79,16 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
   const diagramWorkflows = new Map(
     parsed.flatMap(({ diagram }) =>
       Option.toArray(workflowOf(diagram)).flatMap((directive) => {
-        const module = workflowModules.get(directive.modulePath);
-        const settings = module?._tag === "Loaded" ? module.exports.get(directive.exportName) : undefined;
+        const maybeSettings = pipe(
+          Option.fromUndefinedOr(workflowModules.get(directive.modulePath)),
+          Option.flatMap((module) => (module._tag === "Loaded" ? Option.fromUndefinedOr(module.exports.get(directive.exportName)) : Option.none())),
+        );
+        // Settings that aren't there, or aren't settings, are reported when their own diagram is validated below.
+        if (Option.isNone(maybeSettings) || maybeSettings.value._tag !== "WorkflowSettings") return [];
+        const { endStates } = maybeSettings.value;
         // An end state one of its own change events resumes is no end of a parent's step: the parent waits there.
         const resumed = diagram.nodes.flatMap((node) => (node._tag === "StartEvent" ? Option.toArray(node.resumes) : []));
-        return settings?._tag === "WorkflowSettings"
-          ? [[directive.exportName, { endStates: settings.endStates.filter((endState) => !resumed.includes(endState)), resumedEndStates: resumed }] as const]
-          : [];
+        return [[directive.exportName, { endStates: endStates.filter((endState) => !resumed.includes(endState)), resumedEndStates: resumed }] as const];
       }),
     ),
   );
@@ -107,7 +110,7 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
   }
   if (diagnostics.length > 0) return yield* new WorkflowContractInvalid({ diagnostics });
   const files: ReadonlyArray<GeneratedFile> = [
-    ...graphs.map((graph) => emitWorkflowDefinition({ graph, indexModulePath: INDEX_MODULE, sourcePackage })),
+    ...graphs.map((graph) => emitWorkflowDefinition({ graph, indexModulePath: INDEX_MODULE, maybeSourcePackage })),
     emitPackageWorkflows({ graphs }),
     emitPackageWorkflowNames({ graphs }),
   ];

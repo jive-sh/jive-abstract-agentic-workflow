@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Option, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema, Struct } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readWorkflowDiagram } from "../bpmn/read-workflow-diagram";
@@ -10,6 +10,7 @@ import * as fixtureFullByteCheck from "../fixtures/decomp-workflows/src/full-byt
 import * as fixtureIndex from "../fixtures/decomp-workflows/src/index";
 import * as fixtureMatchAFunction from "../fixtures/decomp-workflows/src/match-a-function";
 import { emitWorkflowDefinition } from "../emit-workflow-definition";
+import type { WorkflowGraph } from "./graph";
 import { validateWorkflowDiagram } from "./validate-workflow-diagram";
 
 const exportsOf = (namespace: object) =>
@@ -50,14 +51,17 @@ const matchAFunctionWith = (from: string, to: string) => edited({ source: MATCH_
 const decompileGameWith = (from: string, to: string) => edited({ source: DECOMPILE_GAME, from, to });
 const fullByteCheckWith = (from: string, to: string) => edited({ source: FULL_BYTE_CHECK, from, to });
 
-const validate = async (source: string) => {
+const validate = async (source: string, against: PackageDefinitions = definitions) => {
   const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
-  const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
+  const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions: against });
   return [...read.diagnostics, ...(Result.isFailure(validated) ? validated.failure : [])];
 };
 
+/** The definition the graph compiles to. */
+const definitionOf = (graph: WorkflowGraph) => emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts", maybeSourcePackage: Option.none() }).contents;
+
 /** Each problem as `<element id>: <message>`. */
-const problemsOf = async (source: string) => (await validate(source)).map((diagnostic) => `${diagnostic.element}: ${diagnostic.message}`);
+const problemsOf = async (source: string, against: PackageDefinitions = definitions) => (await validate(source, against)).map((diagnostic) => `${diagnostic.element}: ${diagnostic.message}`);
 
 describe("validateWorkflowDiagram", () => {
   test("compiles the source, child activity and guard without replacing the routing end state", async () => {
@@ -68,7 +72,7 @@ describe("validateWorkflowDiagram", () => {
     expect(read.diagnostics).toEqual([]);
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     const graph = Result.getOrThrow(validated);
-    const emitted = emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    const emitted = definitionOf(graph);
     expect(emitted).toContain('title: "Match a function"');
     expect(emitted).toContain('source: {"resource":"repository","eventTypes":["opened","reopened"]}');
     expect(emitted).toContain('activity: {"title":"Decompile","description":"Wait for source."}');
@@ -190,7 +194,7 @@ describe("validateWorkflowDiagram", () => {
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "decompile-game.bpmn", source: decompileGameWith('jive:field="builtFunctions"', 'jive:field="builtFunctions" jive:resumes="banked"') }));
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     const events = Result.isSuccess(validated) ? validated.success.events : [];
-    expect(events.find((event) => event.id === "change.builtFunctions")).toMatchObject({ kind: "change", resumes: Option.some("banked") });
+    expect(events).toContainEqual(expect.objectContaining({ id: "change.builtFunctions", kind: "change", resumes: Option.some("banked") }));
   });
 
   test("fails on a change event resuming an end state the workflow doesn't declare", async () => {
@@ -221,9 +225,9 @@ describe("validateWorkflowDiagram", () => {
     const source = matchAFunctionWith('jive:export="decompile"', 'jive:export="decompile" jive:returns="source"');
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
-    const graph = Result.isSuccess(validated) ? validated.success : undefined;
-    expect(graph?.steps.find((step) => step.exportName === "decompile")).toMatchObject({ kind: "workflow", returns: ["source"] });
-    const emitted = graph === undefined ? "" : emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    const graph = Result.getOrThrow(validated);
+    expect(graph.steps).toContainEqual(expect.objectContaining({ exportName: "decompile", kind: "workflow", returns: ["source"] }));
+    const emitted = definitionOf(graph);
     expect(emitted).toContain('    decompile: step.workflow({ workflow: decompile, returns: ["source"] }),');
   });
 
@@ -246,7 +250,7 @@ describe("validateWorkflowDiagram", () => {
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     const graph = Result.getOrThrow(validated);
     expect(graph.events).toMatchObject([{ kind: "list", id: "list", key: "checkedBytes", leftAs: "checked" }]);
-    expect(emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents).toContain(
+    expect(definitionOf(graph)).toContain(
       '"list": { kind: "list", title: "every day", key: "checkedBytes", leftAs: "checked" }',
     );
     expect(await problemsOf(listed.replace('jive:leftAs="checked"', 'jive:leftAs="gone"'))).toEqual([
@@ -258,7 +262,7 @@ describe("validateWorkflowDiagram", () => {
     const source = decompileGameWith('sourceRef="matchAFunction"', 'sourceRef="matchAFunction" jive:guard="All checks finished"');
     const { diagram } = await Effect.runPromise(readWorkflowDiagram({ file: "decompile-game.bpmn", source }));
     const graph = Result.getOrThrow(validateWorkflowDiagram({ diagram, definitions }));
-    const emitted = emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    const emitted = definitionOf(graph);
     expect(emitted).toContain('matchAFunction: Workflow.withOutcomeLabels(step.each({ workflow: matchAFunction, each: "functions" }), {"ended":"All checks finished"})');
     expect(emitted).toContain('{ from: { step: "matchAFunction", endState: "ended" }, to: { end: "every function behaves" } }');
     expect(emitted).not.toContain("guard:");
@@ -268,12 +272,13 @@ describe("validateWorkflowDiagram", () => {
     const collecting = decompileGameWith('jive:each="functions"', 'jive:each="functions" jive:collect="matchedFunctions" jive:collectWhen="behaves"');
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "decompile-game.bpmn", source: collecting }));
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
-    const graph = Result.isSuccess(validated) ? validated.success : undefined;
-    expect(graph?.steps.find((step) => step.exportName === "matchAFunction")).toMatchObject({
+    const graph = Result.getOrThrow(validated);
+    expect(graph.steps).toContainEqual(expect.objectContaining({
+      exportName: "matchAFunction",
       kind: "workflow",
       collect: Option.some({ endState: "behaves", into: "matchedFunctions" }),
-    });
-    const emitted = graph === undefined ? "" : emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    }));
+    const emitted = definitionOf(graph);
     expect(emitted).toContain(
       '    matchAFunction: step.each({ workflow: matchAFunction, each: "functions", collect: { endState: "behaves", into: "matchedFunctions" } }),',
     );
@@ -350,7 +355,7 @@ describe("validateWorkflowDiagram", () => {
   test("a timer names its turn task's fields with jive:turn, so the task schema keeps its required fields, and the generated workflow passes them", async () => {
     const validated = await withTurn("dailyTurn");
     expect(Result.isSuccess(validated) ? validated.success.events : validated.failure).toMatchObject([{ kind: "timer", turn: Option.some("dailyTurn") }]);
-    const emitted = Result.isSuccess(validated) ? emitWorkflowDefinition({ graph: validated.success, indexModulePath: "./src/index.ts" }).contents : "";
+    const emitted = Result.isSuccess(validated) ? definitionOf(validated.success) : "";
     expect(emitted).toContain('    "timer.1.day": { kind: "timer", title: "every day", everyMs: 86400000, fields: dailyTurn },');
     expect(emitted).toContain('import { fullByteCheck, dailyTurn } from "../index";');
   });
@@ -378,7 +383,7 @@ describe("validateWorkflowDiagram", () => {
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: documented }));
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     expect(Result.isSuccess(validated) ? validated.success.description : validated.failure).toEqual(Option.some("Checks every byte of the program\nonce a day."));
-    const emitted = Result.isSuccess(validated) ? emitWorkflowDefinition({ graph: validated.success, indexModulePath: "./src/index.ts" }).contents : "";
+    const emitted = Result.isSuccess(validated) ? definitionOf(validated.success) : "";
     expect(emitted).toContain('  description: "Checks every byte of the program\\nonce a day.",');
   });
 
@@ -386,7 +391,7 @@ describe("validateWorkflowDiagram", () => {
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: FULL_BYTE_CHECK }));
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     expect(Result.isSuccess(validated) ? validated.success.description : validated.failure).toEqual(Option.none());
-    expect(Result.isSuccess(validated) ? emitWorkflowDefinition({ graph: validated.success, indexModulePath: "./src/index.ts" }).contents : "description").not.toContain("description");
+    expect(Result.isSuccess(validated) ? definitionOf(validated.success) : "description").not.toContain("description");
   });
 
   test("a timer start event repeats every so many seconds, as decomp-service's Conversion check does every thirty", async () => {
@@ -399,7 +404,7 @@ describe("validateWorkflowDiagram", () => {
     const source = fullByteCheckWith(' name="every day"', "");
     const { diagram } = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source }));
     const graph = Result.getOrThrow(validateWorkflowDiagram({ diagram, definitions }));
-    expect(emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents).toContain(
+    expect(definitionOf(graph)).toContain(
       '"timer.1.day": { kind: "timer", everyMs: 86400000 }',
     );
     expect(await problemsOf(fullByteCheckWith('name="every day"', 'name="  "'))).toContainEqual(expect.stringContaining("cannot be blank"));
@@ -442,14 +447,247 @@ describe("validateWorkflowDiagram", () => {
   });
 });
 
+describe("what a diagram leaves out, or says twice", () => {
+  const SERVICE = '<bpmn:serviceTask id="link" name="Link" jive:kind="code" jive:export="link">';
+  const MATCH_LOOP = '<bpmn:multiInstanceLoopCharacteristics isSequential="false" />';
+
+  test.each([
+    {
+      name: "a step without jive:kind and jive:export",
+      source: matchAFunctionWith(' jive:kind="agent" jive:export="learnFromBlocked"', ""),
+      problem: 'learnFromBlocked: this step has no jive:kind and jive:export, so nothing runs it: jive:kind is "code", "agent" or "workflow"',
+    },
+    {
+      name: "an unknown kind of step",
+      source: matchAFunctionWith('jive:kind="agent"', 'jive:kind="robot"'),
+      problem: 'learnFromBlocked: jive:kind="robot" isn\'t a kind of step: it is "code", "agent" or "workflow"',
+    },
+    {
+      name: "a step twice",
+      source: matchAFunctionWith('jive:export="build"', 'jive:export="fitTheSource"'),
+      problem: `build: the step fitTheSource is already element fitTheSource at line ${MATCH_A_FUNCTION.split("\n").findIndex((text) => text.includes('id="fitTheSource"')) + 1}; a step appears once in a workflow`,
+    },
+    {
+      name: "a task schema as a step",
+      source: decompileGameWith('jive:export="link"', 'jive:export="programTask"'),
+      problem: "link: export programTask is a task schema, not a step or workflow",
+    },
+    {
+      name: "a workflow's settings as a step",
+      source: decompileGameWith('jive:export="link"', 'jive:export="decompileGame"'),
+      problem: "link: export decompileGame is a workflow's settings, but no diagram in this package compiles them into a workflow",
+    },
+    {
+      name: "a sequential multi-instance step",
+      source: decompileGameWith('isSequential="false"', 'isSequential="true"'),
+      problem: "matchAFunction: a sequential multi-instance step isn't supported yet: one task per list entry is a parallel multi-instance call activity",
+    },
+    {
+      name: "a parallel multi-instance step without jive:each",
+      source: decompileGameWith(' jive:each="functions"', ""),
+      problem: "matchAFunction: a parallel multi-instance call activity names the list field it runs over in jive:each",
+    },
+    {
+      name: "jive:each on a code step",
+      source: decompileGameWith(SERVICE, `${SERVICE.replace(">", ' jive:each="functions">')}${MATCH_LOOP}`),
+      problem: "link: only a workflow step can run each entry of a list; link is a code step",
+    },
+    {
+      name: "a returned field the sub-workflow's task doesn't have",
+      source: decompileGameWith('jive:export="findFunctions"', 'jive:export="findFunctions" jive:returns="name"'),
+      problem: 'findFunctions: jive:returns names "name", which findFunctions\'s task doesn\'t have; its fields are "address", "source"',
+    },
+    {
+      name: "a collected field the workflow's task doesn't have",
+      source: decompileGameWith('jive:each="functions"', 'jive:each="functions" jive:collect="gone" jive:collectWhen="behaves"'),
+      problem: 'matchAFunction: jive:collect names "gone", which the workflow\'s task doesn\'t have; its fields are "functions", "builtFunctions", "matchedFunctions", "name"',
+    },
+    {
+      name: "a start event without jive:kind",
+      source: matchAFunctionWith('jive:kind="task" ', ""),
+      problem: 'functionArrives: this start event has no jive:kind, so no event starts it: jive:kind is "task", "change", "timer" or "request"',
+    },
+    {
+      name: "a task event without a schema",
+      source: matchAFunctionWith(' jive:schema="functionTask"', ""),
+      problem: "functionArrives: a task start event names the workflow's task schema in jive:schema",
+    },
+    {
+      name: "a change event without a field",
+      source: decompileGameWith(' jive:field="builtFunctions"', ""),
+      problem: "builtFunctionsChanged: a change start event names the task field it watches in jive:field",
+    },
+    {
+      name: "a list event without a key",
+      source: matchAFunctionWith('jive:kind="task"', 'jive:kind="list" jive:leftAs="behaves"'),
+      problem: "functionArrives: a list start event names the field that keys its items in jive:key, and the end state of a task whose item left the list in jive:leftAs",
+    },
+    {
+      name: "a list event keyed by an unknown field",
+      source: matchAFunctionWith('jive:kind="task"', 'jive:kind="list" jive:key="gone" jive:leftAs="behaves"'),
+      problem: 'functionArrives: the workflow\'s task has no field "gone"; its fields are "address", "source"',
+    },
+    {
+      name: "a timer without a timeCycle",
+      source: fullByteCheckWith('<bpmn:timeCycle xsi:type="bpmn:tFormalExpression">R/P1D</bpmn:timeCycle>', ""),
+      problem: "everyDay: a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M, R/PT30S or R/P1W; this one has none",
+    },
+    {
+      name: "two start events on one event",
+      source: decompileGameWith('jive:field="matchedFunctions"', 'jive:field="builtFunctions"'),
+      problem: "matchedFunctionsChanged: the start event builtFunctionsChanged already starts a flow on the same event",
+    },
+    {
+      name: "a start event with two flows out",
+      source: matchAFunctionWith("  </bpmn:process>", '    <bpmn:sequenceFlow id="more" sourceRef="functionArrives" targetRef="decompile" />\n  </bpmn:process>'),
+      problem: "functionArrives: a start event has one flow out; this one has 2",
+    },
+    {
+      name: "a step with two flows out",
+      source: matchAFunctionWith("  </bpmn:process>", '    <bpmn:sequenceFlow id="more" sourceRef="build" targetRef="endBehaves" />\n  </bpmn:process>'),
+      problem: 'build: a step has one flow out; to branch on its end states, lead it into an exclusive gateway with jive:ends="build"',
+    },
+    {
+      name: "a flow into a start event",
+      source: matchAFunctionWith("  </bpmn:process>", '    <bpmn:sequenceFlow id="more" sourceRef="build" targetRef="functionArrives" />\n  </bpmn:process>'),
+      problem: "more: a flow can't lead into the start event functionArrives",
+    },
+    {
+      name: "a flow out of an end event",
+      source: matchAFunctionWith("  </bpmn:process>", '    <bpmn:sequenceFlow id="more" sourceRef="endBehaves" targetRef="build" />\n  </bpmn:process>'),
+      problem: "more: a flow can't leave the end event endBehaves",
+    },
+    {
+      name: "an unnamed flow out of a decision",
+      source: matchAFunctionWith('id="nothingNew" name="nothing new"', 'id="nothingNew"'),
+      problem: 'nothingNew: a flow out of the decision on learnFromBlocked is named by one of its end states: "nothing new", "found something new"',
+    },
+    {
+      name: "two flows named by one end state",
+      source: matchAFunctionWith('name="found something new"', 'name="nothing new"'),
+      problem: 'foundSomethingNew: end state "nothing new" of step learnFromBlocked already leaves through flow nothingNew',
+    },
+    {
+      name: "gateways that only lead back to themselves",
+      source: matchAFunctionWith('id="toDecompile" sourceRef="backInLine" targetRef="decompile"', 'id="toDecompile" sourceRef="backInLine" targetRef="backInLine"'),
+      problem: "backInLine: these gateways only join flows and lead back to themselves without a step in between",
+    },
+    {
+      name: "a decision on a step that isn't there",
+      source: matchAFunctionWith('jive:ends="decompile"', 'jive:ends="gone"'),
+      problem: 'decompileEnded: jive:ends="gone" names no step of this workflow',
+    },
+    {
+      name: "a decision that isn't right after its step",
+      source: matchAFunctionWith('jive:ends="decompile"', 'jive:ends="build"'),
+      problem: "decompileEnded: the decision on build comes right after it: its one flow in comes from that step",
+    },
+    {
+      name: "an end event without jive:end",
+      source: matchAFunctionWith(' jive:end="behaves"', ""),
+      problem: "endBehaves: this end event has no jive:end naming which of the workflow's end states a task reaches",
+    },
+    {
+      name: "a step nothing leads to",
+      source: decompileGameWith('id="toLink" sourceRef="builtFunctionsChanged" targetRef="link"', 'id="toLink" sourceRef="builtFunctionsChanged" targetRef="supplyWindowsCalls"'),
+      problem: "link: step link is never reached: no event or end state leads to it",
+    },
+    {
+      name: "a module that can't be loaded",
+      source: matchAFunctionWith('jive:module="./src/match-a-function.ts"', 'jive:module="./src/gone.ts"'),
+      problem: 'matchAFunction: the module "./src/gone.ts" can\'t be loaded',
+    },
+    {
+      name: "settings the module doesn't export",
+      source: matchAFunctionWith('jive:export="matchAFunction"', 'jive:export="gone"'),
+      problem: 'matchAFunction: "./src/match-a-function.ts" exports nothing named gone',
+    },
+    {
+      name: "a task schema as the workflow's settings",
+      source: matchAFunctionWith('jive:export="matchAFunction"', 'jive:export="functionTask"'),
+      problem: 'matchAFunction: the export functionTask of "./src/match-a-function.ts" isn\'t a workflow\'s settings: expected { task, endStates, budgets }',
+    },
+  ])("fails on $name", async ({ source, problem }) => {
+    expect(await problemsOf(source)).toContain(problem);
+  });
+
+  test("reports a problem once, and not what only follows from it", async () => {
+    // The flow out of a step that isn't there, and the guard on it.
+    expect(await problemsOf(matchAFunctionWith('jive:export="build"', 'jive:export="biuld"').replace('id="toBehave"', 'id="toBehave" jive:guard="Built"'))).toEqual([
+      "build: ./src/index.ts exports nothing named biuld, and no diagram in this package defines a workflow by that name",
+    ]);
+    // The flow to an end event without an end state, and the guard on it, though the code labels that outcome too.
+    const learnFromBlocked = { ...fixtureIndex.learnFromBlocked, outcomeLabels: new Map([["nothing new", "Stuck"]]) };
+    const source = matchAFunctionWith(' jive:end="no progress"', "").replace('id="nothingNew"', 'id="nothingNew" jive:guard="Blocked"');
+    expect(await problemsOf(source, { ...definitions, indexExports: exportsOf({ ...fixtureIndex, learnFromBlocked }) })).toEqual([
+      "endNoProgress: this end event has no jive:end naming which of the workflow's end states a task reaches",
+    ]);
+  });
+
+  test("reports a model group's problem at each step it affects, or at the process when no step uses the group", async () => {
+    const unassigned = { ...fixtureIndex, learnFromBlocked: Struct.omit(fixtureIndex.learnFromBlocked, ["modelGroup"]) };
+    expect(await problemsOf(MATCH_A_FUNCTION, { ...definitions, indexExports: exportsOf(unassigned) })).toEqual([
+      "learnFromBlocked: matchAFunction › learnFromBlocked: agent step learnFromBlocked requires a declared agent model group",
+    ]);
+    const settings = fixtureMatchAFunction.matchAFunction;
+    const withGroup = (spare: object): PackageDefinitions => ({
+      ...definitions,
+      workflowModules: new Map([["./src/match-a-function.ts", { _tag: "Loaded", exports: exportsOf({ matchAFunction: { ...settings, modelGroups: { ...settings.modelGroups, spare } } }) }]]),
+    });
+    expect(await problemsOf(MATCH_A_FUNCTION, withGroup({ kind: "agent", choices: [] }))).toEqual(["matchAFunction: matchAFunction: model group spare must contain at least one choice"]);
+    expect(await problemsOf(MATCH_A_FUNCTION, withGroup({ kind: "agent" }))).toEqual(['matchAFunction: matchAFunction: model group spare: Missing key\n  at ["choices"]']);
+  });
+
+  /** Such a flow used to be left out, so a step whose only flow led to an annotation compiled with its end state going nowhere. */
+  test("fails on a flow that starts at or leads to something no task can reach, such as an annotation", async () => {
+    const annotated = (from: string, to: string) => matchAFunctionWith(from, to).replace("  </bpmn:process>", '    <bpmn:textAnnotation id="note" />\n  </bpmn:process>');
+    expect(await problemsOf(annotated('id="toBehaves" sourceRef="behave" targetRef="endBehaves"', 'id="toBehaves" sourceRef="behave" targetRef="note"'))).toEqual([
+      'toBehaves: this flow leads to "note", which isn\'t an event, step or gateway of the workflow\'s process, so no task can travel it',
+    ]);
+    expect(await problemsOf(annotated("  </bpmn:process>", '    <bpmn:sequenceFlow id="more" sourceRef="note" targetRef="build" />\n  </bpmn:process>'))).toEqual([
+      'more: this flow starts at "note", which isn\'t an event, step or gateway of the workflow\'s process, so no task can travel it',
+    ]);
+  });
+
+  test("fails on a process without a start event", async () => {
+    const withoutStart = FULL_BYTE_CHECK.replace(/<bpmn:startEvent[^]*<\/bpmn:startEvent>/, "")
+      .replace(/<bpmn:sequenceFlow id="toFullByteCheck".*\n/, "")
+      .replace("<bpmn:incoming>toFullByteCheck</bpmn:incoming>", "");
+    expect(await problemsOf(withoutStart)).toEqual([
+      "fullByteCheckEveryDay: the workflow has no start event, so nothing ever runs it",
+    ]);
+  });
+
+  test("fails on a sub-workflow whose every end state one of its change events resumes, since its step would never end", async () => {
+    const parked = { ...fixtureIndex.build, graph: { name: "build", events: [{ kind: "change", resumes: "built" }] } };
+    const { diagram } = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source: MATCH_A_FUNCTION }));
+    const validated = validateWorkflowDiagram({ diagram, definitions: { ...definitions, indexExports: exportsOf({ ...fixtureIndex, build: parked }) } });
+    expect(Result.isFailure(validated) ? validated.failure.map(({ element, message }) => `${element}: ${message}`) : []).toContain("build: matchAFunction: step build has no outcomes");
+  });
+
+  test.each([
+    { cycle: "R/P2W", id: "timer.2.week", everyMs: 1_209_600_000 },
+    { cycle: "R/P1D", id: "timer.1.day", everyMs: 86_400_000 },
+    { cycle: "R/PT6H", id: "timer.6.hour", everyMs: 21_600_000 },
+    { cycle: "R/PT30M", id: "timer.30.minute", everyMs: 1_800_000 },
+    { cycle: "R/PT05S", id: "timer.5.second", everyMs: 5_000 },
+  ])("a timer on $cycle repeats every $everyMs ms", async ({ cycle, id, everyMs }) => {
+    const { diagram } = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: fullByteCheckWith(">R/P1D<", `>${cycle}<`) }));
+    expect(Result.getOrThrow(validateWorkflowDiagram({ diagram, definitions })).events).toMatchObject([{ kind: "timer", id, everyMs }]);
+  });
+
+  test.each(["R/PT1D", "R/P1H", "R/P1M", "R/PT1W", "R/P1DT6H", "R/P", "R/PD", "R/P-1D", "R/P1.5D", "R5/P1D", "R/P1D ", "r/p1d"])("no timer repeats on %p", async (cycle) => {
+    expect(await problemsOf(fullByteCheckWith(">R/P1D<", `>${cycle}<`))).toEqual([
+      `everyDay: a timer start event repeats on a timeCycle such as R/P1D, R/PT6H, R/PT30M, R/PT30S or R/P1W; this one has "${cycle}"`,
+    ]);
+  });
+});
+
 describe("a line limit", () => {
   /** Match a function with `attributes` added to the sequence flow `flowId`. */
   const withFlowAttributes = (source: string, flowId: string, attributes: string) => {
     const opening = `<bpmn:sequenceFlow id="${flowId}" `;
-    const start = source.indexOf(opening);
-    const end = source.indexOf(" />", start);
-    expect(start).toBeGreaterThan(-1);
-    return `${source.slice(0, end)} ${attributes}${source.slice(end)}`;
+    return edited({ source, from: opening, to: `${opening}${attributes} ` });
   };
   const limited = (flowId: string, attributes: string) => withFlowAttributes(MATCH_A_FUNCTION, flowId, attributes);
 
@@ -457,12 +695,11 @@ describe("a line limit", () => {
     const source = limited("foundSomethingNew", 'jive:limit="3" jive:giveUp="nothing new"');
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
-    const graph = Result.isSuccess(validated) ? validated.success : undefined;
-    const lineOf = (endState: string) =>
-      graph?.lines.find((line) => line.from._tag === "StepEnd" && line.from.step === "learnFromBlocked" && line.from.endState === endState);
-    expect(lineOf("found something new")?.limit).toEqual(Option.some({ times: 3, giveUp: "nothing new" }));
-    expect(lineOf("nothing new")?.limit).toEqual(Option.none());
-    const emitted = graph === undefined ? "" : emitWorkflowDefinition({ graph, indexModulePath: "./src/index.ts" }).contents;
+    const graph = Result.getOrThrow(validated);
+    const lineOf = (endState: string) => ({ _tag: "StepEnd", step: "learnFromBlocked", endState });
+    expect(graph.lines).toContainEqual(expect.objectContaining({ from: lineOf("found something new"), limit: Option.some({ times: 3, giveUp: "nothing new" }) }));
+    expect(graph.lines).toContainEqual(expect.objectContaining({ from: lineOf("nothing new"), limit: Option.none() }));
+    const emitted = definitionOf(graph);
     expect(emitted).toContain(
       '    { from: { step: "learnFromBlocked", endState: "found something new" }, to: { step: "decompile" }, limit: { times: 3, giveUp: "nothing new" } },',
     );
@@ -545,10 +782,11 @@ describe("a line limit", () => {
 
 describe("a workflow's resources", () => {
   const source = { provider: "git-host", type: "repository" };
-  /** A code-only workflow can declare resources without any model groups. */
-  const problemsWith = async (input: { readonly declares?: unknown; readonly uses?: ReadonlyArray<string> }) => {
-    const settings = { ...fixtureFullByteCheck.fullByteCheckEveryDay, ...(input.declares !== undefined ? { resources: input.declares } : {}) };
-    const fullByteCheck = { ...fixtureIndex.fullByteCheck, ...(input.uses !== undefined ? { access: { services: [], resources: input.uses } } : {}) };
+  const usesSource = { access: { services: [], resources: ["source"] } };
+  /** A code-only workflow can declare resources without any model groups. `inSettings` and `inStep` are added to its settings and its step. */
+  const problemsWith = async (input: { readonly inSettings: object; readonly inStep: object }) => {
+    const settings = { ...fixtureFullByteCheck.fullByteCheckEveryDay, ...input.inSettings };
+    const fullByteCheck = { ...fixtureIndex.fullByteCheck, ...input.inStep };
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: FULL_BYTE_CHECK }));
     const validated = validateWorkflowDiagram({
       diagram: read.diagram,
@@ -562,14 +800,14 @@ describe("a workflow's resources", () => {
   };
 
   test("can be used by a step that names one the settings declare", async () => {
-    expect(await problemsWith({ declares: { source }, uses: ["source"] })).toEqual([]);
+    expect(await problemsWith({ inSettings: { resources: { source } }, inStep: usesSource })).toEqual([]);
   });
 
   test.each([
-    { name: "undeclared, in a workflow that declares none", declares: undefined, says: "it declares none" },
-    { name: "undeclared, beside one that is declared", declares: { board: { provider: "task-board", type: "board" } }, says: 'it declares "board"' },
-  ])("refuse a step using one $name", async ({ declares, says }) => {
-    expect((await problemsWith({ declares, uses: ["source"] }))[0]).toBe(
+    { name: "undeclared, in a workflow that declares none", inSettings: {}, says: "it declares none" },
+    { name: "undeclared, beside one that is declared", inSettings: { resources: { board: { provider: "task-board", type: "board" } } }, says: 'it declares "board"' },
+  ])("refuse a step using one $name", async ({ inSettings, says }) => {
+    expect(await problemsWith({ inSettings, inStep: usesSource })).toContain(
       `fullByteCheckEveryDay › fullByteCheck uses the resource "source", which the workflow doesn't declare; ${says}`,
     );
   });
@@ -579,6 +817,6 @@ describe("a workflow's resources", () => {
     { name: "no type", resource: { provider: "git-host" } },
     { name: "an empty type", resource: { provider: "git-host", type: "" } },
   ])("refuse a declaration with $name", async ({ resource }) => {
-    expect(await problemsWith({ declares: { source: resource } })).not.toEqual([]);
+    expect(await problemsWith({ inSettings: { resources: { source: resource } }, inStep: {} })).not.toEqual([]);
   });
 });

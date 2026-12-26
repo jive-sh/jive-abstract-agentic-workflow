@@ -1,3 +1,4 @@
+import { Option } from "effect";
 import { GENERATED_FOLDER, type GeneratedFile } from "./emit-workflow-definition";
 import type { WorkflowGraph } from "./workflow-graph/graph";
 
@@ -22,8 +23,9 @@ const subWorkflowsFirst = (graphs: ReadonlyArray<WorkflowGraph>): ReadonlyArray<
   const visit = (graph: WorkflowGraph) => {
     if (ordered.includes(graph)) return;
     for (const step of graph.steps) {
-      const child = step.kind === "workflow" && step.definedBy === "diagram" ? byName.get(step.exportName) : undefined;
-      if (child !== undefined && child !== graph) visit(child);
+      if (step.kind !== "workflow" || step.definedBy !== "diagram") continue;
+      const maybeChild = Option.fromUndefinedOr(byName.get(step.exportName));
+      if (Option.isSome(maybeChild) && maybeChild.value !== graph) visit(maybeChild.value);
     }
     ordered.push(graph);
   };

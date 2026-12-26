@@ -44,7 +44,7 @@ interface StepCommon {
 type Runnable = Extract<ExportedValue, { _tag: "RunnableStep" }>;
 
 export type WorkflowStep =
-  | (StepCommon & Pick<Runnable, "kind" | "modelGroup" | "activity" | "outcomeLabels">)
+  | (StepCommon & Pick<Runnable, "kind" | "maybeModelGroup" | "maybeActivity" | "maybeOutcomeLabels">)
   | (StepCommon & {
       readonly kind: "workflow";
       readonly description: Option.Option<string>;

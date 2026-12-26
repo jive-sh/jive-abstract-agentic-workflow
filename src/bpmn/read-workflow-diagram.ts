@@ -1,9 +1,8 @@
-// A consumer's compile includes only the files it imports, so this file pulls in the declaration it needs.
-/// <reference path="./bpmn-moddle.d.ts" />
-import { BpmnModdle } from "bpmn-moddle";
-import { Effect, Option, Result, Schema } from "effect";
+import { Array as Arr, Effect, Option, pipe, Record, Result, Schema, SchemaIssue, String as Str } from "effect";
+import { absentAsEmptyList } from "../absent-as-empty-list";
 import type { Diagnostic } from "../diagnostic";
 import { jiveModdleExtension } from "./jive-extension";
+import { BpmnModdle } from "./moddle";
 import type { DiagramFlow, DiagramNode, StartEventDefinition, WorkflowDiagram } from "./workflow-diagram";
 
 export interface ReadDiagram {
@@ -11,12 +10,17 @@ export interface ReadDiagram {
   readonly diagnostics: ReadonlyArray<Diagnostic>;
 }
 
-const OptionalString = Schema.optionalKey(Schema.String);
+const OptionalString = Schema.OptionFromOptionalKey(Schema.String);
 
-/** What this package reads of a moddle element; moddle keeps typed attributes, `jive:` ones included, as properties. */
+const EventDefinition = Schema.Struct({
+  $type: Schema.String,
+  timeCycle: Schema.OptionFromOptionalKey(Schema.Struct({ body: OptionalString })),
+});
+
+/** What this package reads of a moddle element; moddle keeps typed attributes, `jive:` ones included, as properties, and leaves out empty lists. */
 const ModdleElement = Schema.Struct({
   $type: Schema.String,
-  id: Schema.String,
+  id: OptionalString,
   name: OptionalString,
   kind: OptionalString,
   export: OptionalString,
@@ -30,7 +34,7 @@ const ModdleElement = Schema.Struct({
   resource: OptionalString,
   eventTypes: OptionalString,
   guard: OptionalString,
-  documentation: Schema.optionalKey(Schema.Array(Schema.Struct({ text: OptionalString }))),
+  documentation: absentAsEmptyList(Schema.Struct({ text: OptionalString })),
   each: OptionalString,
   returns: OptionalString,
   collect: OptionalString,
@@ -39,25 +43,28 @@ const ModdleElement = Schema.Struct({
   end: OptionalString,
   limit: OptionalString,
   giveUp: OptionalString,
-  sourceRef: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
-  targetRef: Schema.optionalKey(Schema.Struct({ id: Schema.String })),
-  eventDefinitions: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ $type: Schema.String, timeCycle: Schema.optionalKey(Schema.Struct({ body: OptionalString })) })),
+  sourceRef: Schema.OptionFromOptionalKey(Schema.Struct({ id: Schema.String })),
+  targetRef: Schema.OptionFromOptionalKey(Schema.Struct({ id: Schema.String })),
+  eventDefinitions: absentAsEmptyList(EventDefinition),
+  loopCharacteristics: Schema.OptionFromOptionalKey(
+    Schema.Struct({ $type: Schema.String, isSequential: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))) }),
   ),
-  loopCharacteristics: Schema.optionalKey(Schema.Struct({ $type: Schema.String, isSequential: Schema.optionalKey(Schema.Boolean) })),
 });
 type ModdleElement = typeof ModdleElement.Type;
 
-/** Root and flow elements stay undecoded here, so each is decoded whole as a `ModdleElement`, never a stripped copy. */
-const ModdleDefinitions = Schema.Struct({ rootElements: Schema.optionalKey(Schema.Array(Schema.Unknown)) });
-const ModdleProcessContents = Schema.Struct({ flowElements: Schema.optionalKey(Schema.Array(Schema.Unknown)) });
-const decodeProcessContents = Schema.decodeUnknownResult(ModdleProcessContents);
+const PROCESS_TYPE = "bpmn:Process";
+const ModdleProcess = Schema.Struct({ ...ModdleElement.fields, $type: Schema.Literal(PROCESS_TYPE), flowElements: absentAsEmptyList(ModdleElement) });
+/** A root element this package doesn't read, such as a `bpmn:message`. */
+const OtherRootElement = Schema.Struct({ $type: Schema.String.check(Schema.makeFilter((type) => type !== PROCESS_TYPE)) });
 
-const ModdleWarning = Schema.Struct({ message: Schema.String, element: Schema.optionalKey(Schema.Struct({ id: OptionalString })) });
+/** What bpmn-moddle makes of a file. */
+const ModdleFile = Schema.Struct({
+  rootElement: Schema.Struct({ rootElements: absentAsEmptyList(Schema.Union([ModdleProcess, OtherRootElement])) }),
+  warnings: Schema.Array(Schema.Struct({ message: Schema.String, element: Schema.OptionFromOptionalKey(Schema.Struct({ id: OptionalString })) })),
+});
 
-const decodeElement = Schema.decodeUnknownResult(ModdleElement);
-const decodeDefinitions = Schema.decodeUnknownResult(ModdleDefinitions);
-const decodeWarning = Schema.decodeUnknownResult(ModdleWarning);
+const decodeFile = Schema.decodeUnknownEffect(ModdleFile);
+const formatIssue = SchemaIssue.makeFormatterDefault();
 
 const ACTIVITY_TYPES = new Set([
   "bpmn:Task",
@@ -78,165 +85,175 @@ const START_EVENT_DEFINITIONS: Readonly<Record<string, StartEventDefinition>> = 
   "bpmn:SignalEventDefinition": "signal",
 };
 
+/** The element and line a problem with the whole file, or with something the file gives no position for, is reported at. */
+const WHOLE_FILE = { line: 1, element: "bpmn:definitions" } as const;
+
 /** The line an element is written on, found by its `id` attribute; moddle keeps no positions. */
-const lineOfId = (input: { readonly source: string; readonly id: string }): number => {
-  const index = input.source.search(new RegExp(`\\sid="${input.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
-  return index < 0 ? 1 : input.source.slice(0, index).split("\n").length;
+const lineOfId = (input: { readonly source: string; readonly id: string }): number =>
+  Option.match(Option.fromNullOr(new RegExp(`\\sid="${input.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`).exec(input.source)), {
+    onNone: () => WHOLE_FILE.line,
+    onSome: ({ index }) => input.source.slice(0, index).split("\n").length,
+  });
+
+/** The line moddle's message names, which it counts from 0. */
+const lineInMessage = (message: string): Option.Option<number> =>
+  Option.map(Str.match(/(?<=line: )\d+/)(message), ([line]) => Number(line) + 1);
+
+const firstLine = (text: string): string => Arr.headNonEmpty(Str.split(text, "\n"));
+
+const documentationOf = (element: ModdleElement): Option.Option<string> =>
+  pipe(
+    Arr.getSomes(element.documentation.map((each) => each.text)),
+    Arr.map((text) => text.split("\n").map((line) => line.trim()).join("\n").trim()),
+    Arr.filter(Str.isNonEmpty),
+    Arr.join("\n\n"),
+    Option.liftPredicate(Str.isNonEmpty),
+  );
+
+const startEventDefinitionOf = (definitions: ModdleElement["eventDefinitions"]): StartEventDefinition => {
+  if (definitions.length > 1) return "other";
+  return Option.match(Arr.head(definitions), {
+    onNone: () => "none",
+    onSome: ({ $type }) => Option.getOrElse(Record.get(START_EVENT_DEFINITIONS, $type), () => "other"),
+  });
 };
 
-const documentationOf = (element: ModdleElement) => {
-  const text = (element.documentation ?? [])
-    .map((each) => (each.text ?? "").split("\n").map((line) => line.trim()).join("\n").trim())
-    .filter((part) => part !== "")
-    .join("\n\n");
-  return text === "" ? Option.none() : Option.some(text);
-};
+const multiInstanceOf = (element: ModdleElement): Extract<DiagramNode, { _tag: "Activity" }>["multiInstance"] =>
+  Option.match(Option.filter(element.loopCharacteristics, ({ $type }) => $type === "bpmn:MultiInstanceLoopCharacteristics"), {
+    onNone: () => "none",
+    onSome: ({ isSequential }) => (isSequential ? "sequential" : "parallel"),
+  });
 
-const nodeOf = (element: ModdleElement, located: { readonly id: string; readonly line: number; readonly name: Option.Option<string> }): Option.Option<DiagramNode> => {
-  const optional = Option.fromUndefinedOr;
+type Located = Pick<DiagramNode, "id" | "line" | "name">;
+
+/** The node a flow element other than a sequence flow is. */
+const nodeOf = (element: ModdleElement, located: Located): DiagramNode => {
   switch (element.$type) {
-    case "bpmn:StartEvent": {
-      const definitions = element.eventDefinitions ?? [];
-      const first = definitions[0];
-      const definition: StartEventDefinition =
-        first === undefined ? "none" : definitions.length > 1 ? "other" : (START_EVENT_DEFINITIONS[first.$type] ?? "other");
-      return Option.some({
+    case "bpmn:StartEvent":
+      return {
         ...located,
         _tag: "StartEvent",
-        resource: optional(element.resource),
-        eventTypes: optional(element.eventTypes),
-        definition,
-        timeCycle: optional(first?.timeCycle?.body),
-        kind: optional(element.kind),
-        schema: optional(element.schema),
-        field: optional(element.field),
-        resumes: optional(element.resumes),
-        key: optional(element.key),
-        leftAs: optional(element.leftAs),
-        turn: optional(element.turn),
-      });
-    }
+        resource: element.resource,
+        eventTypes: element.eventTypes,
+        definition: startEventDefinitionOf(element.eventDefinitions),
+        timeCycle: pipe(Arr.head(element.eventDefinitions), Option.flatMap((definition) => definition.timeCycle), Option.flatMap((timeCycle) => timeCycle.body)),
+        kind: element.kind,
+        schema: element.schema,
+        field: element.field,
+        resumes: element.resumes,
+        key: element.key,
+        leftAs: element.leftAs,
+        turn: element.turn,
+      };
     case "bpmn:ExclusiveGateway":
-      return Option.some({ ...located, _tag: "ExclusiveGateway", ends: optional(element.ends) });
+      return { ...located, _tag: "ExclusiveGateway", ends: element.ends };
     case "bpmn:EndEvent":
-      return Option.some({ ...located, _tag: "EndEvent", end: optional(element.end) });
-    case "bpmn:SequenceFlow":
-      return Option.none();
-    default: {
-      if (!ACTIVITY_TYPES.has(element.$type)) return Option.some({ ...located, _tag: "Unsupported", bpmnType: element.$type });
-      const loop = element.loopCharacteristics;
-      const multiInstance =
-        loop === undefined || loop.$type !== "bpmn:MultiInstanceLoopCharacteristics" ? "none" : loop.isSequential === true ? "sequential" : "parallel";
-      return Option.some({
+      return { ...located, _tag: "EndEvent", end: element.end };
+    default:
+      if (!ACTIVITY_TYPES.has(element.$type)) return { ...located, _tag: "Unsupported", bpmnType: element.$type };
+      return {
         ...located,
         _tag: "Activity",
         documentation: documentationOf(element),
         bpmnType: element.$type,
-        multiInstance,
-        kind: optional(element.kind),
-        exportName: optional(element.export),
-        each: optional(element.each),
-        returns: optional(element.returns),
-        collect: optional(element.collect),
-        collectWhen: optional(element.collectWhen),
-      });
-    }
+        multiInstance: multiInstanceOf(element),
+        kind: element.kind,
+        exportName: element.export,
+        each: element.each,
+        returns: element.returns,
+        collect: element.collect,
+        collectWhen: element.collectWhen,
+      };
   }
 };
 
 /**
  * Reads a BPMN 2.0 XML workflow diagram with bpmn-moddle, the `jive` extension registered. Problems in the XML itself
- * (unparsable content, an unknown `jive:` attribute, more than one process) are diagnostics; what the elements mean
- * is the validator's to check.
+ * (unparsable content, an unknown `jive:` attribute, an element without an id, more than one process) are diagnostics;
+ * what the elements mean is the validator's to check.
  */
 export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (input: { readonly file: string; readonly source: string }) {
   const diagnostics: Array<Diagnostic> = [];
-  const report = (diagnostic: { readonly line: number; readonly element: string; readonly message: string }) =>
-    diagnostics.push({ file: input.file, ...diagnostic });
+  const report = (diagnostic: Omit<Diagnostic, "file">) => diagnostics.push({ file: input.file, ...diagnostic });
   const empty: WorkflowDiagram = { file: input.file, process: Option.none(), nodes: [], flows: [] };
 
-  const parsed = yield* Effect.result(
+  /** Reports a message of moddle's, at the line it names. */
+  const reportMessage = (message: string) =>
+    report({ ...WHOLE_FILE, line: Option.getOrElse(lineInMessage(message), () => WHOLE_FILE.line), message: firstLine(message) });
+
+  const parsed = yield* pipe(
     Effect.tryPromise({
       try: () => new BpmnModdle({ jive: jiveModdleExtension }).fromXML(input.source),
-      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+      catch: (cause) => `the file isn't BPMN 2.0 XML: ${cause instanceof Error ? cause.message : String(cause)}`,
     }),
+    Effect.flatMap((file) =>
+      Effect.mapError(decodeFile(file), ({ issue }) => `bpmn-moddle read the file into a form this compiler doesn't know: ${formatIssue(issue).replaceAll("\n", "")}`),
+    ),
+    Effect.result,
   );
   if (Result.isFailure(parsed)) {
-    const line = /line: (\d+)/.exec(parsed.failure)?.[1];
-    report({ line: line === undefined ? 1 : Math.max(1, Number(line) + 1), element: "bpmn:definitions", message: `the file isn't BPMN 2.0 XML: ${parsed.failure.split("\n")[0] ?? ""}` });
+    reportMessage(parsed.failure);
     const failed: ReadDiagram = { diagram: empty, diagnostics };
     return failed;
   }
 
-  for (const rawWarning of parsed.success.warnings) {
-    const warning = decodeWarning(rawWarning);
-    if (Result.isFailure(warning)) continue;
-    const elementId = warning.success.element?.id;
-    const atLine = /line: (\d+)/.exec(warning.success.message)?.[1];
-    report({
-      line: elementId !== undefined ? lineOfId({ source: input.source, id: elementId }) : atLine === undefined ? 1 : Number(atLine) + 1,
-      element: elementId ?? "bpmn:definitions",
-      message: warning.success.message.split("\n")[0] ?? warning.success.message,
+  for (const warning of parsed.success.warnings) {
+    Option.match(Option.flatMap(warning.element, (element) => element.id), {
+      onNone: () => reportMessage(warning.message),
+      onSome: (id) => report({ line: lineOfId({ source: input.source, id }), element: id, message: firstLine(warning.message) }),
     });
   }
 
-  const definitions = decodeDefinitions(parsed.success.rootElement);
-  const rootElements = Result.isSuccess(definitions) ? (definitions.success.rootElements ?? []) : [];
-  const decodedProcesses = rootElements.flatMap((rootElement) => {
-    const decoded = decodeElement(rootElement);
-    const contents = decodeProcessContents(rootElement);
-    if (Result.isFailure(decoded) || decoded.success.$type !== "bpmn:Process") return [];
-    return [{ element: decoded.success, flowElements: Result.isSuccess(contents) ? (contents.success.flowElements ?? []) : [] }];
-  });
-  const [first, ...others] = decodedProcesses;
-  for (const other of others) {
-    report({ line: lineOfId({ source: input.source, id: other.element.id }), element: other.element.id, message: "a workflow diagram holds one bpmn:process; this is a second one" });
-  }
-  if (first === undefined) {
-    report({ line: 1, element: "bpmn:definitions", message: "the diagram has no bpmn:process, so it defines no workflow" });
+  /** Where the element is written. One without an id can't be in the diagram, whose flows and problems name elements by id, so it is reported. */
+  const locate = (element: ModdleElement): Option.Option<Located> =>
+    Option.match(element.id, {
+      onNone: () => {
+        const named = Option.match(element.name, { onNone: () => "without a name", onSome: (name) => `named "${name}"` });
+        report({ ...WHOLE_FILE, element: element.$type, message: `a ${element.$type} ${named} has no id, by which flows and problems name each element` });
+        return Option.none();
+      },
+      onSome: (id) => Option.some({ id, line: lineOfId({ source: input.source, id }), name: element.name }),
+    });
+
+  const processes = parsed.success.rootElement.rootElements.flatMap((element) => ("flowElements" in element ? [element] : []));
+  if (!Arr.isReadonlyArrayNonEmpty(processes)) {
+    report({ ...WHOLE_FILE, message: "the diagram has no bpmn:process, so it defines no workflow" });
     const noProcess: ReadDiagram = { diagram: empty, diagnostics };
     return noProcess;
   }
-
-  const locate = (element: ModdleElement) => ({
-    id: element.id,
-    line: lineOfId({ source: input.source, id: element.id }),
-    name: Option.fromUndefinedOr(element.name),
-  });
-  const nodes: Array<DiagramNode> = [];
-  const flows: Array<DiagramFlow> = [];
-  for (const rawElement of first.flowElements) {
-    const decoded = decodeElement(rawElement);
-    if (Result.isFailure(decoded)) continue;
-    const element = decoded.success;
-    if (element.$type === "bpmn:SequenceFlow") {
-      if (element.sourceRef !== undefined && element.targetRef !== undefined) {
-        flows.push({
-          ...locate(element),
-          sourceId: element.sourceRef.id,
-          guard: Option.fromUndefinedOr(element.guard),
-          targetId: element.targetRef.id,
-          limit: Option.fromUndefinedOr(element.limit),
-          giveUp: Option.fromUndefinedOr(element.giveUp),
-        });
-      } else {
-        report({ line: locate(element).line, element: element.id, message: "this sequence flow has no sourceRef or targetRef" });
-      }
-      continue;
-    }
-    const maybeNode = nodeOf(element, locate(element));
-    if (Option.isSome(maybeNode)) nodes.push(maybeNode.value);
+  const [process, ...others] = processes;
+  const maybeProcessLocated = locate(process);
+  for (const { id, line } of Arr.getSomes(others.map(locate))) {
+    report({ line, element: id, message: "a workflow diagram holds one bpmn:process; this is a second one" });
   }
 
-  const process = first.element;
+  const nodes: Array<DiagramNode> = [];
+  const flows: Array<DiagramFlow> = [];
+  for (const element of process.flowElements) {
+    const maybeLocated = locate(element);
+    if (Option.isNone(maybeLocated)) continue;
+    const located = maybeLocated.value;
+    if (element.$type !== "bpmn:SequenceFlow") {
+      nodes.push(nodeOf(element, located));
+      continue;
+    }
+    const maybeEnds = Option.all({ source: element.sourceRef, target: element.targetRef });
+    if (Option.isNone(maybeEnds)) {
+      report({ line: located.line, element: located.id, message: "this sequence flow has no sourceRef or targetRef" });
+      continue;
+    }
+    const { source, target } = maybeEnds.value;
+    flows.push({ ...located, sourceId: source.id, targetId: target.id, guard: element.guard, limit: element.limit, giveUp: element.giveUp });
+  }
+
   const diagram: WorkflowDiagram = {
     file: input.file,
-    process: Option.some({
-      ...locate(process),
-      exportName: Option.fromUndefinedOr(process.export),
-      modulePath: Option.fromUndefinedOr(process.module),
+    process: Option.map(maybeProcessLocated, (located) => ({
+      ...located,
+      exportName: process.export,
+      modulePath: process.module,
       documentation: documentationOf(process),
-    }),
+    })),
     nodes,
     flows,
   };

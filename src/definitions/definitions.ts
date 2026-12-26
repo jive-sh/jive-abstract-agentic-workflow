@@ -1,4 +1,5 @@
-import { Result, Schema, SchemaIssue } from "effect";
+import { Effect, Option, Predicate, Result, Schema, SchemaIssue } from "effect";
+import { absentAsEmptyList } from "../absent-as-empty-list";
 
 /**
  * What the compiler reads from the values a workflow package exports. They are built with
@@ -9,33 +10,35 @@ const NonBlank = Schema.String.check(Schema.isPattern(/\S/));
 const EndStates = Schema.NonEmptyArray(NonBlank).check(Schema.isUnique());
 
 const isFunction = (value: unknown): value is (...args: ReadonlyArray<never>) => unknown => typeof value === "function";
+/** The platform's `TaskSchema.make` takes only a schema that decodes on its own, without a service. */
+const isFieldsSchema = (value: unknown): value is Schema.Codec<unknown> => Schema.isSchema(value);
 
 /** A code or agent step a worker runs: the platform's `RunnableStep`. */
 const RunnableStep = Schema.Struct({
   kind: Schema.Literals(["code", "agent"]),
   endStates: EndStates,
-  outcomeLabels: Schema.optionalKey(Schema.ReadonlyMap(NonBlank, NonBlank)),
-  modelGroup: Schema.optionalKey(Schema.String),
-  activity: Schema.optionalKey(Schema.Struct({ kind: Schema.optionalKey(Schema.Literals(["decision", "human"])) })),
+  outcomeLabels: Schema.OptionFromOptionalKey(Schema.ReadonlyMap(NonBlank, NonBlank)),
+  modelGroup: Schema.OptionFromOptionalKey(Schema.String),
+  activity: Schema.OptionFromOptionalKey(Schema.Struct({ kind: Schema.OptionFromOptionalKey(Schema.Literals(["decision", "human"])) })),
   run: Schema.declare(isFunction),
   // An inputs gate's (`step.inputsChanged`): the workflow's end states a turn settles its fingerprint by.
-  inputsSettledBy: Schema.optionalKey(Schema.Array(Schema.String)),
+  inputsSettledBy: absentAsEmptyList(Schema.String),
   // The workflow's resources its access names. A step written as a plain object may have no access.
-  access: Schema.optionalKey(Schema.Struct({ resources: Schema.optionalKey(Schema.Array(Schema.String)) })),
+  access: Schema.Struct({ resources: absentAsEmptyList(Schema.String) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 
 /** A task schema: the platform's `TaskSchema`, its attribute fields an Effect Schema struct. */
 const TaskSchema = Schema.Struct({
-  fields: Schema.declare(Schema.isSchema),
+  fields: Schema.declare(isFieldsSchema),
   files: Schema.Array(Schema.String),
 });
 
 /** Read the shape here. The platform checks the group names, choices and resource interfaces. */
 const ModelGroup = Schema.Struct({
   kind: Schema.String,
-  title: Schema.optionalKey(Schema.String),
+  maybeTitle: Schema.OptionFromOptionalKey(Schema.String),
   choices: Schema.Array(Schema.Struct({ resource: Schema.String, model: Schema.String })),
-});
+}).pipe(Schema.encodeKeys({ maybeTitle: "title" }));
 
 /** Everything about a workflow but its flow, which the diagram supplies. */
 const WorkflowSettings = Schema.Struct({
@@ -43,10 +46,16 @@ const WorkflowSettings = Schema.Struct({
   endStates: EndStates,
   budgets: Schema.Struct({ agents: Schema.Number, cpu: Schema.Number }),
   // The resources it depends on; the generated workflow spreads the settings, so they reach its graph from there.
-  resources: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ provider: Schema.NonEmptyString, type: Schema.NonEmptyString }))),
+  resources: Schema.Record(Schema.String, Schema.Struct({ provider: Schema.NonEmptyString, type: Schema.NonEmptyString })).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({})),
+  ),
   // Decode each group separately so malformed choices can be reported at every step that uses them.
-  modelGroups: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  modelGroups: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
+
+/** A group, and a step's use of one, in the form the platform's `modelGroupDeclarationProblems` takes. */
+export const encodeModelGroup = Schema.encodeSync(ModelGroup);
+export const encodeModelUse = Schema.encodeSync(Schema.Struct({ activity: RunnableStep.fields.activity, modelGroup: RunnableStep.fields.modelGroup }));
 
 /** A built workflow another package published: the platform's `WorkflowDefinition`. */
 const BuiltWorkflow = Schema.Struct({
@@ -54,7 +63,7 @@ const BuiltWorkflow = Schema.Struct({
   endStates: EndStates,
   graph: Schema.Struct({
     name: Schema.String,
-    events: Schema.optionalKey(Schema.Array(Schema.Struct({ kind: Schema.String, resumes: Schema.optionalKey(Schema.String) }))),
+    events: absentAsEmptyList(Schema.Struct({ kind: Schema.String, resumes: Schema.OptionFromOptionalKey(Schema.String) })),
   }),
   task: TaskSchema,
 });
@@ -66,12 +75,17 @@ export interface TaskFields {
 
 /** One export of a module, as the validator sees it. A task is identified by its fields schema, the same object wherever it is used. */
 export type ExportedValue =
-  | ({ readonly _tag: "RunnableStep"; readonly inputsSettledBy: ReadonlyArray<string>; readonly resources: ReadonlyArray<string> }
-      & Pick<typeof RunnableStep.Type, "kind" | "endStates" | "activity" | "modelGroup" | "outcomeLabels">)
-  | { readonly _tag: "TaskSchema"; readonly fieldsSchema: Schema.Top; readonly task: TaskFields }
+  | (Pick<typeof RunnableStep.Type, "kind" | "endStates" | "inputsSettledBy"> & {
+      readonly _tag: "RunnableStep";
+      readonly maybeOutcomeLabels: (typeof RunnableStep.Type)["outcomeLabels"];
+      readonly maybeModelGroup: (typeof RunnableStep.Type)["modelGroup"];
+      readonly maybeActivity: (typeof RunnableStep.Type)["activity"];
+      readonly resources: ReadonlyArray<string>;
+    })
+  | { readonly _tag: "TaskSchema"; readonly fieldsSchema: Schema.Codec<unknown>; readonly task: TaskFields }
   | (Pick<typeof WorkflowSettings.Type, "endStates" | "resources"> & {
       readonly _tag: "WorkflowSettings";
-      readonly fieldsSchema: Schema.Top;
+      readonly fieldsSchema: Schema.Codec<unknown>;
       readonly task: TaskFields;
       readonly modelGroups: Readonly<Record<string, typeof ModelGroup.Type>>;
       readonly invalidGroups: ReadonlyMap<string, string>;
@@ -101,8 +115,7 @@ const decodeWorkflowSettings = Schema.decodeUnknownResult(WorkflowSettings);
 const decodeModelGroup = Schema.decodeUnknownResult(ModelGroup);
 const decodeBuiltWorkflow = Schema.decodeUnknownResult(BuiltWorkflow);
 
-const taskFieldsOf = (fieldsSchema: Schema.Top): TaskFields => {
-  const ast = fieldsSchema.ast;
+const taskFieldsOf = ({ ast }: Schema.Codec<unknown>): TaskFields => {
   if (ast._tag !== "Objects") return { fields: new Map() };
   return {
     fields: new Map(ast.propertySignatures.map((property) => [String(property.name), { list: property.type._tag === "Arrays" }])),
@@ -112,7 +125,7 @@ const taskFieldsOf = (fieldsSchema: Schema.Top): TaskFields => {
 export const decodeExportedValue = (value: unknown): ExportedValue => {
   const builtWorkflow = decodeBuiltWorkflow(value);
   if (Result.isSuccess(builtWorkflow)) {
-    const resumed = (builtWorkflow.success.graph.events ?? []).flatMap((event) => (event.kind === "change" && event.resumes !== undefined ? [event.resumes] : []));
+    const resumed = builtWorkflow.success.graph.events.flatMap((event) => (event.kind === "change" ? Option.toArray(event.resumes) : []));
     return {
       _tag: "BuiltWorkflow",
       endStates: builtWorkflow.success.endStates.filter((endState) => !resumed.includes(endState)),
@@ -124,7 +137,7 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
   if (Result.isSuccess(settings)) {
     const modelGroups = new Map<string, typeof ModelGroup.Type>();
     const invalidGroups = new Map<string, string>();
-    for (const [id, group] of Object.entries(settings.success.modelGroups ?? {})) {
+    for (const [id, group] of Object.entries(settings.success.modelGroups)) {
       const decoded = decodeModelGroup(group);
       if (Result.isSuccess(decoded)) modelGroups.set(id, decoded.success);
       else invalidGroups.set(id, formatIssue(decoded.failure.issue));
@@ -143,13 +156,19 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
   if (Result.isSuccess(taskSchema)) return { _tag: "TaskSchema", fieldsSchema: taskSchema.success.fields, task: taskFieldsOf(taskSchema.success.fields) };
   const step = decodeRunnableStep(value);
   if (Result.isSuccess(step)) {
-    const { kind, endStates, outcomeLabels, activity, modelGroup, inputsSettledBy, access } = step.success;
+    const { kind, endStates, inputsSettledBy, access } = step.success;
     return {
-      _tag: "RunnableStep", kind, endStates, outcomeLabels, activity, modelGroup,
-      inputsSettledBy: inputsSettledBy ?? [], resources: access?.resources ?? [],
+      _tag: "RunnableStep",
+      kind,
+      endStates,
+      maybeOutcomeLabels: step.success.outcomeLabels,
+      maybeModelGroup: step.success.modelGroup,
+      maybeActivity: step.success.activity,
+      inputsSettledBy,
+      resources: access.resources,
     };
   }
-  if (typeof value === "object" && value !== null && "task" in value && "budgets" in value) {
+  if (Predicate.isObjectOrArray(value) && "task" in value && "budgets" in value) {
     return { _tag: "NotADefinition", reason: formatIssue(settings.failure.issue), value };
   }
   return { _tag: "NotADefinition", reason: formatIssue(step.failure.issue), value };

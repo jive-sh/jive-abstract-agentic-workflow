@@ -1,15 +1,19 @@
 import { BunServices } from "@effect/platform-bun";
 import { activityOfGraph, Workflow } from "@jive-sh/workflow-platform";
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Option, Result } from "effect";
-import { readFileSync } from "node:fs";
+import { Array as Arr, Effect, Layer, Option, Result, Schema, Struct } from "effect";
+import { currentEnvironment } from "jive-abstract-library";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import * as ts from "typescript";
 import { compileWorkflowPackage } from "./compile-workflow-package";
+import type { GeneratedFile } from "./emit-workflow-definition";
 import { answer, answerAComment, checkReply, commentTask } from "./fixtures/limited-loop/src";
 import { workflowNames as limitedLoopWorkflowNames } from "./fixtures/limited-loop/src/generated/workflow-names";
 import { workflows as limitedLoopWorkflows } from "./fixtures/limited-loop/src/generated/workflows";
 import { ModuleLoaderLive } from "./module-loader/impl";
 import { ModuleLoader } from "./module-loader/interface";
+import { sampleTask } from "./template/src";
 
 const FIXTURE_PACKAGE = join(import.meta.dir, "fixtures/decomp-workflows");
 const LIMITED_LOOP_PACKAGE = join(import.meta.dir, "fixtures/limited-loop");
@@ -20,14 +24,61 @@ const compile = (input: { readonly packageRoot: string; readonly maybeGitRemoteU
 
 const compileFixture = () => compile({ packageRoot: FIXTURE_PACKAGE, maybeGitRemoteUrl: Option.none() });
 
-const generated = async (path: string) => (await compileFixture()).find((file) => file.path === path)?.contents;
+const contentsOf = (files: ReadonlyArray<GeneratedFile>, path: string): string => Option.getOrThrow(Arr.findFirst(files, (file) => file.path === path)).contents;
+const generated = async (path: string) => contentsOf(await compileFixture(), path);
+
+/** A generated file as the audit's formatter writes it, which is how the limited-loop fixture keeps its own. */
+const formatted = async ({ path, contents }: GeneratedFile): Promise<string> => {
+  const library = join(import.meta.dir, "../node_modules/jive-abstract-library");
+  const args = [`--config=${join(library, "bunfig.toml")}`, "fmt", "--no-script", "--no-config", "--no-editorconfig", `--stdin-filepath=${path}`];
+  const format = Bun.spawn([join(library, "bin/jive-library"), ...args], {
+    env: { ...currentEnvironment(), BUN_BE_BUN: "1" },
+    stdin: new Blob([contents]),
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  const text = await new Response(format.stdout).text();
+  expect(await format.exited).toBe(0);
+  return text;
+};
+
+/** What the type checker says about each statement, written by a package that builds its steps for the limited-loop workflow. */
+const typeErrorsOf = async (statements: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
+  const folder = join(import.meta.dir, "../.scratch", Bun.randomUUIDv7());
+  try {
+    const file = join(folder, "steps.ts");
+    const preamble = [
+      'import { Workflow } from "@jive-sh/workflow-platform";',
+      'import { answer, answerAComment, checkReply, commentTask } from "../../src/fixtures/limited-loop/src";',
+      "const step = Workflow.stepsOf(commentTask, answerAComment.modelGroups);",
+      'const draft = { endStates: ["drafted"], run: answer.run } as const;',
+    ];
+    await Bun.write(file, [...preamble, ...statements].join("\n"));
+    const { options } = ts.convertCompilerOptionsFromJson(
+      { strict: true, skipLibCheck: true, noEmit: true, lib: ["ESNext"], target: "ESNext", module: "ESNext", moduleResolution: "bundler", types: ["bun"] },
+      folder,
+    );
+    const program = ts.createProgram([file], options);
+    const steps = Option.getOrThrow(Option.fromUndefinedOr(program.getSourceFile(file)));
+    return program.getSemanticDiagnostics(steps).map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, "\n"));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+};
 
 describe("compileWorkflowPackage", () => {
   test("compiles the template jive create renders", async () => {
     const files = await compile({ packageRoot: TEMPLATE_PACKAGE, maybeGitRemoteUrl: Option.none() });
     expect(files.map((file) => file.path)).toEqual(["src/generated/sampleWorkflow.ts", "src/generated/workflows.ts", "src/generated/workflow-names.ts"]);
-    expect(files[0]?.contents).toContain('"task": { kind: "task", title: "Greeting requested" }');
-    expect(files[0]?.contents).not.toContain("withOutcomeLabels");
+    expect(contentsOf(files, "src/generated/sampleWorkflow.ts")).toContain('"task": { kind: "task", title: "Greeting requested" }');
+    expect(contentsOf(files, "src/generated/sampleWorkflow.ts")).not.toContain("withOutcomeLabels");
+  });
+
+  test("the template's task is stored with its greeting as text, or without one", () => {
+    const stored = [{ name: "Ada" }, { name: "Ada", greeting: "Hello, Ada" }];
+    const tasks = stored.map((fields) => Schema.decodeUnknownSync(sampleTask.fields)(fields));
+    expect(tasks).toEqual([{ name: "Ada", greeting: Option.none() }, { name: "Ada", greeting: Option.some("Hello, Ada") }]);
+    expect(tasks.map((fields) => Schema.encodeSync(sampleTask.fields)(fields))).toEqual(stored);
   });
 
   test("compiles each diagram into a workflow definition, and lists them and their names for an organization", async () => {
@@ -57,21 +108,20 @@ describe("compileWorkflowPackage", () => {
     { name: "the limited-loop fixture", packageRoot: LIMITED_LOOP_PACKAGE },
     { name: "the template", packageRoot: TEMPLATE_PACKAGE },
   ])("the names module of $name imports nothing, so loading it loads none of the workflows' code", async ({ packageRoot }) => {
-    const names = (await compile({ packageRoot, maybeGitRemoteUrl: Option.none() })).find((file) => file.path === "src/generated/workflow-names.ts");
-    expect(names).toBeDefined();
-    expect(new Bun.Transpiler({ loader: "ts" }).scan(names?.contents ?? "")).toEqual({ exports: ["workflowNames"], imports: [] });
+    const names = contentsOf(await compile({ packageRoot, maybeGitRemoteUrl: Option.none() }), "src/generated/workflow-names.ts");
+    expect(new Bun.Transpiler({ loader: "ts" }).scan(names)).toEqual({ exports: ["workflowNames"], imports: [] });
   });
 
   test("a package whose manifest names no repository, as jive-abstract-library requires, names the one its git remote is", async () => {
     const files = await compile({ packageRoot: TEMPLATE_PACKAGE, maybeGitRemoteUrl: Option.some("git@github.com:acme/acme-workflows.git") });
-    expect(files.find((file) => file.path === "src/generated/sampleWorkflow.ts")?.contents).toContain(
+    expect(contentsOf(files, "src/generated/sampleWorkflow.ts")).toContain(
       '  package: {"name":"jive-agentic-workflow-sample","version":"0.1.0","repository":"https://github.com/acme/acme-workflows"},',
     );
   });
 
   test("a repository the manifest names is the one its definitions name, whatever the git remote is", async () => {
     const files = await compile({ packageRoot: FIXTURE_PACKAGE, maybeGitRemoteUrl: Option.some("https://github.com/acme/elsewhere.git") });
-    expect(files.find((file) => file.path === "src/generated/matchAFunction.ts")?.contents).toContain('"repository":"https://github.com/example/workflows"');
+    expect(contentsOf(files, "src/generated/matchAFunction.ts")).toContain('"repository":"https://github.com/example/workflows"');
   });
 
   test("each name is the name of the definition the workflows module lists at the same place", () => {
@@ -103,22 +153,25 @@ describe("compileWorkflowPackage", () => {
     expect(limitedLoopWorkflows[0].graph.lines).toEqual(direct.graph.lines);
   });
 
-  test("standalone package steps keep their literal group and outcome types", () => {
+  test("standalone package steps keep their literal group and outcome types", async () => {
+    expect(await typeErrorsOf([
+      'step.agent({ ...draft, modelGroup: "drafting" });',
+      'Workflow.withOutcomeLabels(checkReply, { ok: "Declared" });',
+    ])).toEqual([]);
+    expect(await typeErrorsOf([
+      "step.agent(draft);",
+      'step.agent({ ...draft, modelGroup: "other" });',
+      'step.agent({ ...draft, modelGroup: "checking" });',
+      'Workflow.withOutcomeLabels(checkReply, { missing: "Undeclared" });',
+    ])).toEqual([
+      expect.stringContaining("Property 'modelGroup' is missing in type"),
+      `Type '"other"' is not assignable to type '"drafting"'.`,
+      `Type '"checking"' is not assignable to type '"drafting"'.`,
+      expect.stringContaining("'missing' does not exist in type"),
+    ]);
     const step = Workflow.stepsOf(commentTask, answerAComment.modelGroups);
-    const draft = { endStates: ["drafted"], run: answer.run } as const;
-    const invalid = () => {
-      // @ts-expect-error An agent needs an assignment.
-      step.agent(draft);
-      // @ts-expect-error This workflow has no group named other.
-      step.agent({ ...draft, modelGroup: "other" });
-      // @ts-expect-error An agent cannot use the decision group.
-      step.agent({ ...draft, modelGroup: "checking" });
-      // @ts-expect-error A BPMN label must name a declared outcome.
-      Workflow.withOutcomeLabels(checkReply, { missing: "Undeclared" });
-    };
-    void invalid;
-    expect(step.agent({ ...draft, modelGroup: "drafting" }).modelGroup).toBe("drafting");
-  });
+    expect(step.agent({ endStates: ["drafted"], run: answer.run, modelGroup: "drafting" }).modelGroup).toBe("drafting");
+  }, 60_000);
 
   test("lists Match a function before Decompile game, which runs it as a step", async () => {
     expect(await generated("src/generated/workflows.ts")).toBe(
@@ -177,7 +230,7 @@ describe("compileWorkflowPackage", () => {
   });
 
   test("compiles Decompile game's four events and its fan-out to Match a function's generated workflow", async () => {
-    const contents = (await generated("src/generated/decompileGame.ts")) ?? "";
+    const contents = await generated("src/generated/decompileGame.ts");
     expect(contents).toContain('import { matchAFunction } from "./matchAFunction";');
     expect(contents).toContain(
       [
@@ -201,10 +254,9 @@ describe("compileWorkflowPackage", () => {
     expect(activity.title).toBe("Answer a comment");
     expect(activity.steps).toMatchObject([{ kind: "agent", title: "Draft a reply" }, { kind: "decision", question: "Can it be posted?" }]);
     const { graph } = limitedLoopWorkflows[0];
-    expect(graph.modelGroups?.["drafting"]?.choices).toEqual([
-      { resource: "primary", model: "claude-opus-5-6" },
-      { resource: "reserve", model: "claude-opus-5-6" },
-    ]);
+    expect(graph).toMatchObject({
+      modelGroups: { drafting: { choices: [{ resource: "primary", model: "claude-opus-5-6" }, { resource: "reserve", model: "claude-opus-5-6" }] } },
+    });
     expect(graph.steps).toMatchObject([
       { id: "answer", modelGroup: "drafting", access: { resources: ["primary", "reserve"] } },
       { id: "checkReply", modelGroup: "checking", access: { resources: ["review"] } },
@@ -218,14 +270,32 @@ describe("compileWorkflowPackage", () => {
     ]);
     const files = await compile({ packageRoot: LIMITED_LOOP_PACKAGE, maybeGitRemoteUrl: Option.none() });
     expect(files.map((file) => file.path)).toEqual(["src/generated/answerAComment.ts", "src/generated/workflows.ts", "src/generated/workflow-names.ts"]);
-    for (const file of files) expect(file.contents).toBe(readFileSync(join(LIMITED_LOOP_PACKAGE, file.path), "utf8"));
-    expect(files[0]?.contents).toContain(
+    for (const file of files) expect(await formatted(file)).toBe(readFileSync(join(LIMITED_LOOP_PACKAGE, file.path), "utf8"));
+    expect(contentsOf(files, "src/generated/answerAComment.ts")).toContain(
       '    { from: { step: "checkReply", endState: "again" }, to: { step: "answer" }, limit: { times: 2, giveUp: "givenUp" } },',
     );
   });
 
+  test("a parent's step doesn't end in an end state that a change event of the diagram it runs resumes", async () => {
+    // Match a function resumes "no progress", so Decompile game's one step running it ends only in "behaves".
+    const packageRoot = join(import.meta.dir, "../.scratch", Bun.randomUUIDv7());
+    const change = (file: string, from: RegExp, to: string) => writeFileSync(file, readFileSync(file, "utf8").replace(from, to));
+    try {
+      cpSync(FIXTURE_PACKAGE, packageRoot, { recursive: true });
+      change(join(packageRoot, "workflows/match-a-function.bpmn"), /(?=<\/bpmn:process>)/, [
+        '<bpmn:startEvent id="sourceChanged" jive:kind="change" jive:field="source" jive:resumes="no progress"><bpmn:conditionalEventDefinition /></bpmn:startEvent>',
+        '<bpmn:sequenceFlow id="toBackInLineAgain" sourceRef="sourceChanged" targetRef="backInLine" />\n',
+      ].join("\n"));
+      change(join(packageRoot, "workflows/decompile-game.bpmn"), / jive:each="functions"|<bpmn:multiInstanceLoopCharacteristics.*\/>/g, "");
+      const files = await compile({ packageRoot, maybeGitRemoteUrl: Option.none() });
+      expect(contentsOf(files, "src/generated/decompileGame.ts")).toContain('{ from: { step: "matchAFunction", endState: "behaves" }, to: { end: "every function behaves" } }');
+    } finally {
+      rmSync(packageRoot, { recursive: true, force: true });
+    }
+  });
+
   test("compiles a timer with no fields: the platform creates its task from the task schema's defaults", async () => {
-    const contents = (await generated("src/generated/fullByteCheckEveryDay.ts")) ?? "";
+    const contents = await generated("src/generated/fullByteCheckEveryDay.ts");
     expect(contents).toContain('    "timer.1.day": { kind: "timer", title: "every day", everyMs: 86400000 },');
     expect(contents).toContain('    { from: { event: "timer.1.day" }, to: { step: "fullByteCheck" } },');
   });
@@ -233,15 +303,14 @@ describe("compileWorkflowPackage", () => {
 
 describe("invalid package exports", () => {
   const { drafting, checking } = answerAComment.modelGroups;
-  const { modelGroup: agentGroup, ...unassignedAgent } = answer;
-  const { modelGroup: decisionGroup, ...unassignedDecision } = checkReply;
+  const [unassignedAgent, unassignedDecision] = [Struct.omit(answer, ["modelGroup"]), Struct.omit(checkReply, ["modelGroup"])];
 
   test.each([
     { name: "an agent without a group", step: "answer", change: { answer: unassignedAgent }, reason: "agent model group" },
     { name: "a decision without a group", step: "checkReply", change: { checkReply: unassignedDecision }, reason: "decision model group" },
     { name: "an unknown group", step: "answer", change: { answer: { ...answer, modelGroup: "unknown" } }, reason: "agent model group" },
-    { name: "a decision group on an agent", step: "answer", change: { answer: { ...answer, modelGroup: decisionGroup } }, reason: "agent model group" },
-    { name: "an agent group on a decision", step: "checkReply", change: { checkReply: { ...checkReply, modelGroup: agentGroup } }, reason: "decision model group" },
+    { name: "a decision group on an agent", step: "answer", change: { answer: { ...answer, modelGroup: "checking" } }, reason: "agent model group" },
+    { name: "an agent group on a decision", step: "checkReply", change: { checkReply: { ...checkReply, modelGroup: "drafting" } }, reason: "decision model group" },
     { name: "a group on ordinary code", step: "checkReply", change: { checkReply: { ...checkReply, activity: {} } }, reason: "cannot select" },
     {
       name: "a group without choices", step: "answer", reason: "at least one choice",

@@ -18,6 +18,9 @@ select the group by name on the step.
 
 `bun run compile` checks the diagram against that code and writes `src/generated/`, a call of
 `@jive-sh/workflow-platform`'s `Workflow.make` per diagram. Each `jive:cicd:*` script runs the abstract's
-`jive-agentic-workflow` CLI; a push to `main` with a new `version` publishes the package, and an organization runs its
-workflows by importing `jive-agentic-workflow-sample/workflows`. The organization's `convex.config.ts` installs one
-component per workflow by the names `jive-agentic-workflow-sample/workflow-names` lists, a module that imports nothing.
+`jive-agentic-workflow` CLI. The audit type-checks, tests, lints and format-checks this package, and
+[bans `null` and `undefined`](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings): a value
+that may be absent is an Effect `Option`, as the task's `greeting` is in [`src/sample-task.ts`](src/sample-task.ts). A push
+to `main` with a new `version` publishes the package, and an organization runs its workflows by importing
+`jive-agentic-workflow-sample/workflows`. The organization's `convex.config.ts` installs one component per workflow by the
+names `jive-agentic-workflow-sample/workflow-names` lists, a module that imports nothing.

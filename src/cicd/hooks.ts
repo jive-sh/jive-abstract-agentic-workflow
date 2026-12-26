@@ -1,6 +1,14 @@
 import { BunFileSystem, BunPath } from "@effect/platform-bun";
-import { Effect, FileSystem, Layer, Option, Path, pipe, Schema } from "effect";
-import { makeCicdCommandFactory, OSPlatform, OSPlatformImpl, packageRootDir } from "jive-abstract-library";
+import { Effect, FileSystem, Formatter, Layer, Option, Path, pipe, Schema, String as Str } from "effect";
+import {
+  makeCicdCommandFactory,
+  OSPlatform,
+  OSPlatformImpl,
+  packageRootDir,
+  runLibraryHook,
+  SPAWN_PROCESS_DEFAULTS,
+  type LibraryHook,
+} from "jive-abstract-library";
 import { compileWorkflowPackage, writeGeneratedFiles } from "../compile-workflow-package";
 import { formatDiagnostic } from "../diagnostic";
 import { PACKAGE_WORKFLOW_NAMES_MODULE, PACKAGE_WORKFLOWS_MODULE } from "../emit-package-workflows";
@@ -8,12 +16,11 @@ import { ModuleLoaderLive } from "../module-loader/impl";
 
 /**
  * The hooks of a workflow package. Its deploy only publishes a library, which an organization installs its workflows from, so
- * each hook is jive-abstract-library's, run through its installed `jive-library` CLI, and the build adds two steps:
+ * each hook is jive-abstract-library's, run with its `runLibraryHook`, and the build adds two steps:
  * compiling the diagrams into `src/generated/` first, and exporting their list from the built package as `<package>/workflows`
  * and their names as `<package>/workflow-names`.
  */
 
-const LIBRARY_CLI = "jive-library";
 const BUILT_PACKAGE_JSON = "dist/base/package.json";
 /** The subpath an organization imports a package's workflows from. */
 export const WORKFLOWS_EXPORT = "./workflows";
@@ -23,27 +30,21 @@ export const WORKFLOW_NAMES_EXPORT = "./workflow-names";
 const hookLayer = pipe(OSPlatformImpl.Layer, Layer.provideMerge(BunFileSystem.layer));
 const { makeCicdCommand } = makeCicdCommandFactory(hookLayer);
 
-/** Runs one of jive-abstract-library's hooks with this process's input and output, so get-config's stdout is its own. */
-function* runLibraryHook(hook: string) {
-  const osPlatform = yield* OSPlatform;
-  const maybeCli = yield* osPlatform.findExecutable(LIBRARY_CLI);
-  if (Option.isNone(maybeCli)) {
-    return yield* Effect.fail(
-      `${LIBRARY_CLI} is not on PATH: a workflow package runs jive-abstract-library's hooks through jive-abstract-agentic-workflow;`
-      + ` run the hook as \`bun run jive:cicd:<hook>\`, which puts node_modules/.bin on PATH`,
-    );
-  }
-  yield* Effect.logInfo(`Running jive-abstract-library's ${hook} hook: ${maybeCli.value} cicd ${hook}`);
-  const { exitCode } = yield* osPlatform.spawnProcess({ command: maybeCli.value, args: ["cicd", hook], stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-  if (exitCode !== 0) return yield* Effect.fail(`${LIBRARY_CLI} cicd ${hook} exited with code ${exitCode}`);
-}
+/** The exit code `git config --get` documents for a key that isn't set, as in a package without a git remote. */
+const GIT_CONFIG_NOT_SET = 1;
 
 /** The `remote.origin.url` of the git repository the package is built in, which jive-abstract-library publishes as its `repository`. */
 function* gitRemoteUrl(packageRoot: string) {
   const osPlatform = yield* OSPlatform;
-  const { exitCode, stdout } = yield* osPlatform.spawnProcess({ command: "git", args: ["config", "--get", "remote.origin.url"], cwd: packageRoot });
-  const url = stdout.trim();
-  return exitCode === 0 && url !== "" ? Option.some(url) : Option.none<string>();
+  const { exitCode, stdout, stderr } = yield* osPlatform.spawnProcess({
+    ...SPAWN_PROCESS_DEFAULTS,
+    command: "git",
+    args: ["config", "--get", "remote.origin.url"],
+    maybeCwd: Option.some(packageRoot),
+  });
+  if (exitCode === GIT_CONFIG_NOT_SET) return Option.none();
+  if (exitCode !== 0) return yield* Effect.fail(`the package's git remote can't be read: git config exited with code ${exitCode}: ${stderr.trim()}`);
+  return Option.liftPredicate(stdout.trim(), Str.isNonEmpty);
 }
 
 function* compileStep() {
@@ -80,10 +81,10 @@ function* exportWorkflowsStep() {
     ...built,
     exports: { ...built.exports, [WORKFLOWS_EXPORT]: `./${PACKAGE_WORKFLOWS_MODULE}`, [WORKFLOW_NAMES_EXPORT]: `./${PACKAGE_WORKFLOW_NAMES_MODULE}` },
   };
-  yield* pipe(fileSystem.writeFileString(builtPath, `${JSON.stringify(withWorkflows, null, 2)}\n`), Effect.mapError((error) => error.message));
+  yield* pipe(fileSystem.writeFileString(builtPath, `${Formatter.formatJson(withWorkflows, { space: 2 })}\n`), Effect.mapError((error) => error.message));
 }
 
-const delegatingHook = (hook: string, description: string) =>
+const delegatingHook = (hook: LibraryHook, description: string) =>
   makeCicdCommand(hook, description, function* () {
     yield* runLibraryHook(hook);
   });
@@ -100,7 +101,7 @@ export const cicd = {
       yield* exportWorkflowsStep();
     },
   ),
-  audit: delegatingHook("audit", "jive-abstract-library's audit"),
+  audit: delegatingHook("audit", "type-check, test, lint and format-check the package's code, as jive-abstract-library does"),
   "deploy-plan": delegatingHook("deploy-plan", "print whether this environment has a version to publish, as jive-abstract-library decides it"),
   "upload-artifacts": delegatingHook("upload-artifacts", "jive-abstract-library's upload-artifacts"),
   deploy: delegatingHook("deploy", "publish the workflow package as a library"),
