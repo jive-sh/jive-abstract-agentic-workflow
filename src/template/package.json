@@ -38,8 +38,7 @@
     },
     "library": {
       "daemons": [],
-      "copy": ["README.md"],
-      "provisionWithJive": null
+      "copy": ["README.md"]
     }
   },
   "peerDependencies": {
