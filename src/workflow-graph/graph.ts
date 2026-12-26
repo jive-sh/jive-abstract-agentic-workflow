@@ -63,13 +63,9 @@ export type WorkflowStep =
       readonly collect: Option.Option<{ readonly endState: string; readonly into: string }>;
     });
 
-export type LineSource =
-  | { readonly _tag: "Event"; readonly event: string }
-  | { readonly _tag: "StepEnd"; readonly step: string; readonly endState: string };
+export type LineSource = { readonly _tag: "Event"; readonly event: string } | { readonly _tag: "StepEnd"; readonly step: string; readonly endState: string };
 
-export type LineTarget =
-  | { readonly _tag: "Step"; readonly step: string }
-  | { readonly _tag: "WorkflowEnd"; readonly endState: string };
+export type LineTarget = { readonly _tag: "Step"; readonly step: string } | { readonly _tag: "WorkflowEnd"; readonly endState: string };
 
 /**
  * A cap on a line out of a step's end state, the platform's `LineLimit`: after a flow has travelled the line `times`

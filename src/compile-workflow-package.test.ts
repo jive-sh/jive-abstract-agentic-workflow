@@ -25,7 +25,8 @@ const compile = (input: { readonly packageRoot: string; readonly maybeGitRemoteU
 
 const compileFixture = () => compile({ packageRoot: FIXTURE_PACKAGE, maybeGitRemoteUrl: Option.none() });
 
-const contentsOf = (files: ReadonlyArray<GeneratedFile>, path: string): string => Option.getOrThrow(Arr.findFirst(files, (file) => file.path === path)).contents;
+const contentsOf = (files: ReadonlyArray<GeneratedFile>, path: string): string =>
+  Option.getOrThrow(Arr.findFirst(files, (file) => file.path === path)).contents;
 const generated = async (path: string) => contentsOf(await compileFixture(), path);
 
 /** A generated file as the audit's formatter writes it, which is how the limited-loop fixture keeps its own. */
@@ -78,7 +79,10 @@ describe("compileWorkflowPackage", () => {
   test("the template's task is stored with its greeting as text, or without one", () => {
     const stored = [{ name: "Ada" }, { name: "Ada", greeting: "Hello, Ada" }];
     const tasks = stored.map((fields) => Schema.decodeUnknownSync(sampleTask.fields)(fields));
-    expect(tasks).toEqual([{ name: "Ada", greeting: Option.none() }, { name: "Ada", greeting: Option.some("Hello, Ada") }]);
+    expect(tasks).toEqual([
+      { name: "Ada", greeting: Option.none() },
+      { name: "Ada", greeting: Option.some("Hello, Ada") },
+    ]);
     expect(tasks.map((fields) => Schema.encodeSync(sampleTask.fields)(fields))).toEqual(stored);
   });
 
@@ -155,16 +159,17 @@ describe("compileWorkflowPackage", () => {
   });
 
   test("standalone package steps keep their literal group and outcome types", async () => {
-    expect(await typeErrorsOf([
-      'step.agent({ ...draft, modelGroup: "drafting" });',
-      'Workflow.withOutcomeLabels(checkReply, { ok: "Declared" });',
-    ])).toEqual([]);
-    expect(await typeErrorsOf([
-      "step.agent(draft);",
-      'step.agent({ ...draft, modelGroup: "other" });',
-      'step.agent({ ...draft, modelGroup: "checking" });',
-      'Workflow.withOutcomeLabels(checkReply, { missing: "Undeclared" });',
-    ])).toEqual([
+    expect(await typeErrorsOf(['step.agent({ ...draft, modelGroup: "drafting" });', 'Workflow.withOutcomeLabels(checkReply, { ok: "Declared" });'])).toEqual(
+      [],
+    );
+    expect(
+      await typeErrorsOf([
+        "step.agent(draft);",
+        'step.agent({ ...draft, modelGroup: "other" });',
+        'step.agent({ ...draft, modelGroup: "checking" });',
+        'Workflow.withOutcomeLabels(checkReply, { missing: "Undeclared" });',
+      ]),
+    ).toEqual([
       expect.stringContaining("Property 'modelGroup' is missing in type"),
       `Type '"other"' is not assignable to type '"drafting"'.`,
       `Type '"checking"' is not assignable to type '"drafting"'.`,
@@ -253,10 +258,20 @@ describe("compileWorkflowPackage", () => {
   test("compiles a capped loop into a line with a limit, the same as the generated files the typecheck checks against @jive-sh/workflow-platform", async () => {
     const activity = activityOfGraph(limitedLoopWorkflows[0].graph);
     expect(activity.title).toBe("Answer a comment");
-    expect(activity.steps).toMatchObject([{ kind: "agent", title: "Draft a reply" }, { kind: "decision", question: "Can it be posted?" }]);
+    expect(activity.steps).toMatchObject([
+      { kind: "agent", title: "Draft a reply" },
+      { kind: "decision", question: "Can it be posted?" },
+    ]);
     const { graph } = limitedLoopWorkflows[0];
     expect(graph).toMatchObject({
-      modelGroups: { drafting: { choices: [{ resource: "primary", model: "claude-opus-5-6" }, { resource: "reserve", model: "claude-opus-5-6" }] } },
+      modelGroups: {
+        drafting: {
+          choices: [
+            { resource: "primary", model: "claude-opus-5-6" },
+            { resource: "reserve", model: "claude-opus-5-6" },
+          ],
+        },
+      },
     });
     expect(graph.steps).toMatchObject([
       { id: "answer", modelGroup: "drafting", access: { resources: ["primary", "reserve"] } },
@@ -283,13 +298,19 @@ describe("compileWorkflowPackage", () => {
     const change = (file: string, from: RegExp, to: string) => writeFileSync(file, readFileSync(file, "utf8").replace(from, to));
     try {
       cpSync(FIXTURE_PACKAGE, packageRoot, { recursive: true });
-      change(join(packageRoot, "workflows/match-a-function.bpmn"), /(?=<\/bpmn:process>)/, [
-        '<bpmn:startEvent id="sourceChanged" jive:kind="change" jive:field="source" jive:resumes="no progress"><bpmn:conditionalEventDefinition /></bpmn:startEvent>',
-        '<bpmn:sequenceFlow id="toBackInLineAgain" sourceRef="sourceChanged" targetRef="backInLine" />\n',
-      ].join("\n"));
+      change(
+        join(packageRoot, "workflows/match-a-function.bpmn"),
+        /(?=<\/bpmn:process>)/,
+        [
+          '<bpmn:startEvent id="sourceChanged" jive:kind="change" jive:field="source" jive:resumes="no progress"><bpmn:conditionalEventDefinition /></bpmn:startEvent>',
+          '<bpmn:sequenceFlow id="toBackInLineAgain" sourceRef="sourceChanged" targetRef="backInLine" />\n',
+        ].join("\n"),
+      );
       change(join(packageRoot, "workflows/decompile-game.bpmn"), / jive:each="functions"|<bpmn:multiInstanceLoopCharacteristics.*\/>/g, "");
       const files = await compile({ packageRoot, maybeGitRemoteUrl: Option.none() });
-      expect(contentsOf(files, "src/generated/decompileGame.ts")).toContain('{ from: { step: "matchAFunction", endState: "behaves" }, to: { end: "every function behaves" } }');
+      expect(contentsOf(files, "src/generated/decompileGame.ts")).toContain(
+        '{ from: { step: "matchAFunction", endState: "behaves" }, to: { end: "every function behaves" } }',
+      );
     } finally {
       rmSync(packageRoot, { recursive: true, force: true });
     }
@@ -337,40 +358,65 @@ describe("invalid package exports", () => {
     { name: "a decision without a group", step: "checkReply", change: { checkReply: unassignedDecision }, reason: "decision model group" },
     { name: "an unknown group", step: "answer", change: { answer: { ...answer, modelGroup: "unknown" } }, reason: "agent model group" },
     { name: "a decision group on an agent", step: "answer", change: { answer: { ...answer, modelGroup: "checking" } }, reason: "agent model group" },
-    { name: "an agent group on a decision", step: "checkReply", change: { checkReply: { ...checkReply, modelGroup: "drafting" } }, reason: "decision model group" },
+    {
+      name: "an agent group on a decision",
+      step: "checkReply",
+      change: { checkReply: { ...checkReply, modelGroup: "drafting" } },
+      reason: "decision model group",
+    },
     { name: "a group on ordinary code", step: "checkReply", change: { checkReply: { ...checkReply, activity: {} } }, reason: "cannot select" },
     {
-      name: "a group without choices", step: "answer", reason: "at least one choice",
+      name: "a group without choices",
+      step: "answer",
+      reason: "at least one choice",
       change: { answerAComment: { ...answerAComment, modelGroups: { checking, drafting: { ...drafting, choices: [] } } } },
     },
     {
-      name: "a choice without a model", step: "checkReply", reason: "model group checking",
+      name: "a choice without a model",
+      step: "checkReply",
+      reason: "model group checking",
       change: { answerAComment: { ...answerAComment, modelGroups: { drafting, checking: { ...checking, choices: [{ resource: "review" }] } } } },
     },
     {
-      name: "a classifier on an agent", step: "answer", reason: "generative-inference",
+      name: "a classifier on an agent",
+      step: "answer",
+      reason: "generative-inference",
       change: { answerAComment: { ...answerAComment, resources: { ...answerAComment.resources, primary: answerAComment.resources.review } } },
     },
     {
-      name: "an undeclared model resource", step: "checkReply", reason: "review",
+      name: "an undeclared model resource",
+      step: "checkReply",
+      reason: "review",
       change: { answerAComment: { ...answerAComment, resources: { primary: answerAComment.resources.primary, reserve: answerAComment.resources.reserve } } },
     },
     { name: "no outcomes", step: "answer", change: { answer: { ...answer, endStates: [] } }, reason: "endStates" },
     { name: "a blank ID", step: "answer", change: { answer: { ...answer, endStates: [" "] } }, reason: "endStates" },
     { name: "a repeated ID", step: "answer", change: { answer: { ...answer, endStates: ["drafted", "drafted"] } }, reason: "endStates" },
     { name: "a blank label", step: "answer", change: { answer: { ...answer, outcomeLabels: new Map([["drafted", " "]]) } }, reason: "outcomeLabels" },
-    { name: "a label on an unknown ID", step: "answer", change: { answer: { ...answer, outcomeLabels: new Map([["missing", "Draft"]]) } }, reason: "unknown outcome" },
     {
-      name: "a label supplied by both code and BPMN", step: "checkReply", reason: "already has a label",
+      name: "a label on an unknown ID",
+      step: "answer",
+      change: { answer: { ...answer, outcomeLabels: new Map([["missing", "Draft"]]) } },
+      reason: "unknown outcome",
+    },
+    {
+      name: "a label supplied by both code and BPMN",
+      step: "checkReply",
+      reason: "already has a label",
       change: { checkReply: { ...checkReply, outcomeLabels: new Map([["ok", "Approved"]]) } },
     },
   ])("reports the workflow and step for $name before emitting files", async ({ change, step, reason }) => {
     const exports = new Map(Object.entries({ answerAComment, commentTask, answer, checkReply, ...change }));
-    const loader = Layer.succeed(ModuleLoader, { *loadExports() { return exports; } });
-    const result = await Effect.runPromise(Effect.result(Effect.provide(
-      compileWorkflowPackage({ packageRoot: LIMITED_LOOP_PACKAGE, maybeGitRemoteUrl: Option.none() }),
-      [BunServices.layer, loader],
-    )));
+    const loader = Layer.succeed(ModuleLoader, {
+      *loadExports() {
+        return exports;
+      },
+    });
+    const result = await Effect.runPromise(
+      Effect.result(
+        Effect.provide(compileWorkflowPackage({ packageRoot: LIMITED_LOOP_PACKAGE, maybeGitRemoteUrl: Option.none() }), [BunServices.layer, loader]),
+      ),
+    );
     const diagnostics = Result.isFailure(result) && result.failure._tag === "WorkflowContractInvalid" ? result.failure.diagnostics : [];
     expect(diagnostics.some(({ message }) => message.includes("answerAComment") && message.includes(step) && message.includes(reason))).toBe(true);
   });

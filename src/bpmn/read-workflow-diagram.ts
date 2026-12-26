@@ -96,15 +96,20 @@ const lineOfId = (input: { readonly source: string; readonly id: string }): numb
   });
 
 /** The line moddle's message names, which it counts from 0. */
-const lineInMessage = (message: string): Option.Option<number> =>
-  Option.map(Str.match(/(?<=line: )\d+/)(message), ([line]) => Number(line) + 1);
+const lineInMessage = (message: string): Option.Option<number> => Option.map(Str.match(/(?<=line: )\d+/)(message), ([line]) => Number(line) + 1);
 
 const firstLine = (text: string): string => Arr.headNonEmpty(Str.split(text, "\n"));
 
 const documentationOf = (element: ModdleElement): Option.Option<string> =>
   pipe(
     Arr.getSomes(element.documentation.map((each) => each.text)),
-    Arr.map((text) => text.split("\n").map((line) => line.trim()).join("\n").trim()),
+    Arr.map((text) =>
+      text
+        .split("\n")
+        .map((line) => line.trim())
+        .join("\n")
+        .trim(),
+    ),
     Arr.filter(Str.isNonEmpty),
     Arr.join("\n\n"),
     Option.liftPredicate(Str.isNonEmpty),
@@ -119,10 +124,13 @@ const startEventDefinitionOf = (definitions: ModdleElement["eventDefinitions"]):
 };
 
 const multiInstanceOf = (element: ModdleElement): Extract<DiagramNode, { _tag: "Activity" }>["multiInstance"] =>
-  Option.match(Option.filter(element.loopCharacteristics, ({ $type }) => $type === "bpmn:MultiInstanceLoopCharacteristics"), {
-    onNone: () => "none",
-    onSome: ({ isSequential }) => (isSequential ? "sequential" : "parallel"),
-  });
+  Option.match(
+    Option.filter(element.loopCharacteristics, ({ $type }) => $type === "bpmn:MultiInstanceLoopCharacteristics"),
+    {
+      onNone: () => "none",
+      onSome: ({ isSequential }) => (isSequential ? "sequential" : "parallel"),
+    },
+  );
 
 type Located = Pick<DiagramNode, "id" | "line" | "name">;
 
@@ -136,7 +144,11 @@ const nodeOf = (element: ModdleElement, located: Located): DiagramNode => {
         resource: element.resource,
         eventTypes: element.eventTypes,
         definition: startEventDefinitionOf(element.eventDefinitions),
-        timeCycle: pipe(Arr.head(element.eventDefinitions), Option.flatMap((definition) => definition.timeCycle), Option.flatMap((timeCycle) => timeCycle.body)),
+        timeCycle: pipe(
+          Arr.head(element.eventDefinitions),
+          Option.flatMap((definition) => definition.timeCycle),
+          Option.flatMap((timeCycle) => timeCycle.body),
+        ),
         kind: element.kind,
         schema: element.schema,
         field: element.field,
@@ -187,7 +199,10 @@ export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (i
       catch: (cause) => `the file isn't BPMN 2.0 XML: ${cause instanceof Error ? cause.message : String(cause)}`,
     }),
     Effect.flatMap((file) =>
-      Effect.mapError(decodeFile(file), ({ issue }) => `bpmn-moddle read the file into a form this compiler doesn't know: ${formatIssue(issue).replaceAll("\n", "")}`),
+      Effect.mapError(
+        decodeFile(file),
+        ({ issue }) => `bpmn-moddle read the file into a form this compiler doesn't know: ${formatIssue(issue).replaceAll("\n", "")}`,
+      ),
     ),
     Effect.result,
   );
@@ -198,10 +213,13 @@ export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (i
   }
 
   for (const warning of parsed.success.warnings) {
-    Option.match(Option.flatMap(warning.element, (element) => element.id), {
-      onNone: () => reportMessage(warning.message),
-      onSome: (id) => report({ line: lineOfId({ source: input.source, id }), element: id, message: firstLine(warning.message) }),
-    });
+    Option.match(
+      Option.flatMap(warning.element, (element) => element.id),
+      {
+        onNone: () => reportMessage(warning.message),
+        onSome: (id) => report({ line: lineOfId({ source: input.source, id }), element: id, message: firstLine(warning.message) }),
+      },
+    );
   }
 
   /** Where the element is written. One without an id can't be in the diagram, whose flows and problems name elements by id, so it is reported. */

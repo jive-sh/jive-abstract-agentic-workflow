@@ -18,7 +18,8 @@ const problemsOf = async (source: string) => (await read(source)).diagnostics.ma
 describe("readWorkflowDiagram", () => {
   test("reads every attribute of each element, and says none for each one the file leaves out", async () => {
     const maybeNone = Option.none();
-    const { diagram, diagnostics } = await read(diagramOf(`<bpmn:process id="p" name="P" jive:export="settings" jive:module="./src/p.ts">
+    const { diagram, diagnostics } = await read(
+      diagramOf(`<bpmn:process id="p" name="P" jive:export="settings" jive:module="./src/p.ts">
 <bpmn:documentation>First
    line.</bpmn:documentation>
 <bpmn:documentation></bpmn:documentation>
@@ -46,25 +47,62 @@ describe("readWorkflowDiagram", () => {
 <bpmn:parallelGateway id="fork" />
 <bpmn:sequenceFlow id="flow" name="F" sourceRef="bare" targetRef="bareTask" jive:guard="g" jive:limit="2" jive:giveUp="u" />
 <bpmn:sequenceFlow id="bareFlow" sourceRef="bareTask" targetRef="end" />
-</bpmn:process>`));
+</bpmn:process>`),
+    );
     expect(diagnostics).toEqual([]);
-    expect(diagram.process).toEqual(Option.some({
-      id: "p", line: 4, name: Option.some("P"), exportName: Option.some("settings"), modulePath: Option.some("./src/p.ts"),
-      documentation: Option.some("First\nline.\n\nSecond."),
-    }));
+    expect(diagram.process).toEqual(
+      Option.some({
+        id: "p",
+        line: 4,
+        name: Option.some("P"),
+        exportName: Option.some("settings"),
+        modulePath: Option.some("./src/p.ts"),
+        documentation: Option.some("First\nline.\n\nSecond."),
+      }),
+    );
     const bareStart = {
-      _tag: "StartEvent" as const, name: maybeNone, timeCycle: maybeNone, kind: maybeNone, schema: maybeNone, field: maybeNone, resumes: maybeNone, key: maybeNone,
-      leftAs: maybeNone, turn: maybeNone, resource: maybeNone, eventTypes: maybeNone,
+      _tag: "StartEvent" as const,
+      name: maybeNone,
+      timeCycle: maybeNone,
+      kind: maybeNone,
+      schema: maybeNone,
+      field: maybeNone,
+      resumes: maybeNone,
+      key: maybeNone,
+      leftAs: maybeNone,
+      turn: maybeNone,
+      resource: maybeNone,
+      eventTypes: maybeNone,
     };
     const bareActivity = {
-      _tag: "Activity" as const, name: maybeNone, documentation: maybeNone, kind: maybeNone, exportName: maybeNone, each: maybeNone, returns: maybeNone, collect: maybeNone,
-      collectWhen: maybeNone, multiInstance: "none" as const,
+      _tag: "Activity" as const,
+      name: maybeNone,
+      documentation: maybeNone,
+      kind: maybeNone,
+      exportName: maybeNone,
+      each: maybeNone,
+      returns: maybeNone,
+      collect: maybeNone,
+      collectWhen: maybeNone,
+      multiInstance: "none" as const,
     };
     expect(diagram.nodes).toEqual([
       {
-        _tag: "StartEvent", id: "full", line: 9, name: Option.some("Full"), definition: "timer", timeCycle: Option.some("R/P1D"),
-        kind: Option.some("k"), schema: Option.some("s"), field: Option.some("f"), resumes: Option.some("r"), key: Option.some("key"),
-        leftAs: Option.some("l"), turn: Option.some("t"), resource: Option.some("res"), eventTypes: Option.some("a b"),
+        _tag: "StartEvent",
+        id: "full",
+        line: 9,
+        name: Option.some("Full"),
+        definition: "timer",
+        timeCycle: Option.some("R/P1D"),
+        kind: Option.some("k"),
+        schema: Option.some("s"),
+        field: Option.some("f"),
+        resumes: Option.some("r"),
+        key: Option.some("key"),
+        leftAs: Option.some("l"),
+        turn: Option.some("t"),
+        resource: Option.some("res"),
+        eventTypes: Option.some("a b"),
       },
       { ...bareStart, id: "bare", line: 12, definition: "none" },
       { ...bareStart, id: "two", line: 13, definition: "other" },
@@ -73,9 +111,19 @@ describe("readWorkflowDiagram", () => {
       { ...bareStart, id: "conditional", line: 16, definition: "conditional" },
       { ...bareStart, id: "signal", line: 17, definition: "signal" },
       {
-        _tag: "Activity", id: "call", line: 18, name: Option.some("Call"), bpmnType: "bpmn:CallActivity", multiInstance: "parallel",
-        documentation: Option.some("Waits."), kind: Option.some("workflow"), exportName: Option.some("e"), each: Option.some("items"),
-        returns: Option.some("a"), collect: Option.some("c"), collectWhen: Option.some("w"),
+        _tag: "Activity",
+        id: "call",
+        line: 18,
+        name: Option.some("Call"),
+        bpmnType: "bpmn:CallActivity",
+        multiInstance: "parallel",
+        documentation: Option.some("Waits."),
+        kind: Option.some("workflow"),
+        exportName: Option.some("e"),
+        each: Option.some("items"),
+        returns: Option.some("a"),
+        collect: Option.some("c"),
+        collectWhen: Option.some("w"),
       },
       { ...bareActivity, id: "bareTask", line: 22, bpmnType: "bpmn:ServiceTask" },
       { ...bareActivity, id: "inTurn", line: 23, bpmnType: "bpmn:Task", multiInstance: "sequential" },
@@ -87,13 +135,26 @@ describe("readWorkflowDiagram", () => {
       { _tag: "Unsupported", id: "fork", line: 29, name: maybeNone, bpmnType: "bpmn:ParallelGateway" },
     ]);
     expect(diagram.flows).toEqual([
-      { id: "flow", line: 30, name: Option.some("F"), sourceId: "bare", targetId: "bareTask", guard: Option.some("g"), limit: Option.some("2"), giveUp: Option.some("u") },
+      {
+        id: "flow",
+        line: 30,
+        name: Option.some("F"),
+        sourceId: "bare",
+        targetId: "bareTask",
+        guard: Option.some("g"),
+        limit: Option.some("2"),
+        giveUp: Option.some("u"),
+      },
       { id: "bareFlow", line: 31, name: maybeNone, sourceId: "bareTask", targetId: "end", guard: maybeNone, limit: maybeNone, giveUp: maybeNone },
     ]);
   });
 
   test.each([
-    { name: "an unknown jive attribute, at its element", source: processOf('<bpmn:task id="t" jive:color="green" />'), says: ["d.bpmn:5 (t): unknown attribute <jive:color>"] },
+    {
+      name: "an unknown jive attribute, at its element",
+      source: processOf('<bpmn:task id="t" jive:color="green" />'),
+      says: ["d.bpmn:5 (t): unknown attribute <jive:color>"],
+    },
     {
       name: "an unknown attribute of an element without an id, at the top of the file",
       source: processOf('<bpmn:task id="t"><bpmn:multiInstanceLoopCharacteristics jive:color="green" /></bpmn:task>'),
@@ -127,11 +188,26 @@ describe("readWorkflowDiagram", () => {
     {
       name: "each process after the first",
       source: diagramOf('<bpmn:process id="p" />\n<bpmn:process id="q" />\n<bpmn:process id="r" />'),
-      says: ["d.bpmn:5 (q): a workflow diagram holds one bpmn:process; this is a second one", "d.bpmn:6 (r): a workflow diagram holds one bpmn:process; this is a second one"],
+      says: [
+        "d.bpmn:5 (q): a workflow diagram holds one bpmn:process; this is a second one",
+        "d.bpmn:6 (r): a workflow diagram holds one bpmn:process; this is a second one",
+      ],
     },
-    { name: "a diagram without a process", source: diagramOf('<bpmn:message id="m" />'), says: ["d.bpmn:1 (bpmn:definitions): the diagram has no bpmn:process, so it defines no workflow"] },
-    { name: "a diagram with nothing in it", source: diagramOf(""), says: ["d.bpmn:1 (bpmn:definitions): the diagram has no bpmn:process, so it defines no workflow"] },
-    { name: "XML that isn't BPMN", source: "<html />", says: ["d.bpmn:1 (bpmn:definitions): the file isn't BPMN 2.0 XML: failed to parse document as <bpmn:Definitions>"] },
+    {
+      name: "a diagram without a process",
+      source: diagramOf('<bpmn:message id="m" />'),
+      says: ["d.bpmn:1 (bpmn:definitions): the diagram has no bpmn:process, so it defines no workflow"],
+    },
+    {
+      name: "a diagram with nothing in it",
+      source: diagramOf(""),
+      says: ["d.bpmn:1 (bpmn:definitions): the diagram has no bpmn:process, so it defines no workflow"],
+    },
+    {
+      name: "XML that isn't BPMN",
+      source: "<html />",
+      says: ["d.bpmn:1 (bpmn:definitions): the file isn't BPMN 2.0 XML: failed to parse document as <bpmn:Definitions>"],
+    },
     { name: "an empty file", source: "", says: ["d.bpmn:1 (bpmn:definitions): the file isn't BPMN 2.0 XML: unparsable content detected"] },
   ])("reports $name", async ({ source, says }) => {
     expect(await problemsOf(source)).toEqual([...says]);
@@ -169,7 +245,9 @@ describe("readWorkflowDiagram", () => {
   });
 
   test("ignores what isn't part of a workflow's flow, with or without an id", async () => {
-    const source = diagramOf('<bpmn:message name="m" />\n<bpmn:process id="p">\n<bpmn:textAnnotation><bpmn:text>A note</bpmn:text></bpmn:textAnnotation>\n</bpmn:process>');
+    const source = diagramOf(
+      '<bpmn:message name="m" />\n<bpmn:process id="p">\n<bpmn:textAnnotation><bpmn:text>A note</bpmn:text></bpmn:textAnnotation>\n</bpmn:process>',
+    );
     expect(await read(source)).toMatchObject({ diagnostics: [], diagram: { nodes: [], flows: [] } });
   });
 
@@ -187,7 +265,9 @@ describe("readWorkflowDiagram", () => {
     const moddle: BpmnModdle = Object.getPrototypeOf(new BpmnModdle({}));
     const fromXML = spyOn(moddle, "fromXML").mockResolvedValue(file);
     try {
-      expect(await problemsOf(diagramOf(""))).toEqual([expect.stringContaining("d.bpmn:1 (bpmn:definitions): bpmn-moddle read the file into a form this compiler doesn't know: ")]);
+      expect(await problemsOf(diagramOf(""))).toEqual([
+        expect.stringContaining("d.bpmn:1 (bpmn:definitions): bpmn-moddle read the file into a form this compiler doesn't know: "),
+      ]);
       expect(await problemsOf(diagramOf(""))).toEqual([expect.stringContaining(at)]);
     } finally {
       fromXML.mockRestore();

@@ -18,10 +18,7 @@ export class WorkflowContractInvalid extends Data.TaggedError("WorkflowContractI
   readonly diagnostics: ReadonlyArray<Diagnostic>;
 }> {}
 
-const loadModuleExports = Effect.fn("loadModuleExports")(function* (input: {
-  readonly packageRoot: string;
-  readonly modulePath: string;
-}) {
+const loadModuleExports = Effect.fn("loadModuleExports")(function* (input: { readonly packageRoot: string; readonly modulePath: string }) {
   const path = yield* Path.Path;
   const loader = yield* ModuleLoader;
   const loaded = yield* Effect.result(Effect.gen(() => loader.loadExports(path.resolve(input.packageRoot, input.modulePath))));
@@ -77,9 +74,7 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifest = yield* fileSystem.readFileString(path.join(input.packageRoot, "package.json")).pipe(
-    Effect.flatMap(Schema.decodeEffect(WorkflowManifest)),
-  );
+  const manifest = yield* fileSystem.readFileString(path.join(input.packageRoot, "package.json")).pipe(Effect.flatMap(Schema.decodeEffect(WorkflowManifest)));
   const maybeSourcePackage = Option.some(workflowPackageOf({ manifest, maybeGitRemoteUrl: input.maybeGitRemoteUrl }));
   const workflowsFolder = path.join(input.packageRoot, WORKFLOWS_FOLDER);
   const diagramFiles = (yield* fileSystem.readDirectory(workflowsFolder)).filter((name) => name.endsWith(".bpmn")).sort();

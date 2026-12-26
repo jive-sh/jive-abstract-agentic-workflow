@@ -1,12 +1,7 @@
 export { compileWorkflowPackage, INDEX_MODULE, WORKFLOWS_FOLDER, WorkflowContractInvalid, writeGeneratedFiles } from "./compile-workflow-package";
 export { emitPackageWorkflowNames, emitPackageWorkflows, PACKAGE_WORKFLOW_NAMES_MODULE, PACKAGE_WORKFLOWS_MODULE } from "./emit-package-workflows";
 export { emitWorkflowDefinition, GENERATED_FOLDER, type GeneratedFile } from "./emit-workflow-definition";
-export {
-  decodeExportedValue,
-  type ExportedValue,
-  type ModuleExports,
-  type PackageDefinitions,
-} from "./definitions/definitions";
+export { decodeExportedValue, type ExportedValue, type ModuleExports, type PackageDefinitions } from "./definitions/definitions";
 export { type Diagnostic, formatDiagnostic } from "./diagnostic";
 export { JIVE_NAMESPACE, jiveModdleExtension } from "./bpmn/jive-extension";
 export { type ReadDiagram, readWorkflowDiagram } from "./bpmn/read-workflow-diagram";

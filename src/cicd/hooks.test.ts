@@ -229,7 +229,7 @@ describe("the other hooks", () => {
   test.each(["get-config", "audit", "deploy-plan", "upload-artifacts", "deploy"])(
     "%s is that of the jive-abstract-library installed with this package, with its output and exit code",
     async (name) => {
-      await withHook({ args: ["cicd", name], library: "printf '{\"from\":\"the library\"}'", path: {}, change: unchanged }, (hook) => {
+      await withHook({ args: ["cicd", name], library: 'printf \'{"from":"the library"}\'', path: {}, change: unchanged }, (hook) => {
         expect(hook).toMatchObject({ exitCode: 0, stdout: '{"from":"the library"}', calls: [`jive-library cicd ${name} in <package>`] });
       });
       await withHook({ args: ["cicd", name], library: "exit 7", path: {}, change: unchanged }, (hook) => {

@@ -8,7 +8,12 @@ class ModuleLoaderImpl implements IModuleLoader {
   *loadExports(absolutePath: string): Effect.fn.Return<ReadonlyMap<string, unknown>, ModuleNotLoadable> {
     const namespace = yield* pipe(
       Effect.tryPromise({ try: () => import(absolutePath), catch: (cause) => (cause instanceof Error ? cause.message : String(cause)) }),
-      Effect.flatMap(flow(decodeNamespace, Effect.mapError((error) => error.message))),
+      Effect.flatMap(
+        flow(
+          decodeNamespace,
+          Effect.mapError((error) => error.message),
+        ),
+      ),
       Effect.mapError((reason) => new ModuleNotLoadable({ path: absolutePath, reason })),
     );
     return new Map(Object.entries(namespace));

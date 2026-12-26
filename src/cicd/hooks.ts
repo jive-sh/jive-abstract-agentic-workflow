@@ -59,7 +59,11 @@ function* compileStep() {
     ),
     Effect.provide([BunPath.layer, ModuleLoaderLive]),
   );
-  yield* pipe(writeGeneratedFiles({ packageRoot, files }), Effect.provide(BunPath.layer), Effect.mapError((error) => error.message));
+  yield* pipe(
+    writeGeneratedFiles({ packageRoot, files }),
+    Effect.provide(BunPath.layer),
+    Effect.mapError((error) => error.message),
+  );
   yield* Effect.logInfo(`Compiled the workflow diagrams into ${files.map((file) => file.path).join(", ")}`);
 }
 
@@ -81,7 +85,10 @@ function* exportWorkflowsStep() {
     ...built,
     exports: { ...built.exports, [WORKFLOWS_EXPORT]: `./${PACKAGE_WORKFLOWS_MODULE}`, [WORKFLOW_NAMES_EXPORT]: `./${PACKAGE_WORKFLOW_NAMES_MODULE}` },
   };
-  yield* pipe(fileSystem.writeFileString(builtPath, `${Formatter.formatJson(withWorkflows, { space: 2 })}\n`), Effect.mapError((error) => error.message));
+  yield* pipe(
+    fileSystem.writeFileString(builtPath, `${Formatter.formatJson(withWorkflows, { space: 2 })}\n`),
+    Effect.mapError((error) => error.message),
+  );
 }
 
 const delegatingHook = (hook: LibraryHook, description: string) =>

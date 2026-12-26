@@ -8,8 +8,14 @@ const packageLineOf = (input: { readonly manifest: object; readonly maybeGitRemo
   const manifest = Schema.decodeSync(WorkflowManifest)(JSON.stringify({ version: "1.2.3", name: "acme", ...input.manifest }));
   const { contents } = emitWorkflowDefinition({
     graph: {
-      title: Option.none(), description: Option.none(), source: "w.bpmn", workflow: { exportName: "w", modulePath: "./src/w.ts" },
-      endStates: [], events: [], steps: [], lines: [],
+      title: Option.none(),
+      description: Option.none(),
+      source: "w.bpmn",
+      workflow: { exportName: "w", modulePath: "./src/w.ts" },
+      endStates: [],
+      events: [],
+      steps: [],
+      lines: [],
     },
     indexModulePath: "./src/index.ts",
     maybeSourcePackage: Option.some(workflowPackageOf({ manifest, maybeGitRemoteUrl: input.maybeGitRemoteUrl })),
@@ -44,5 +50,7 @@ test("a package with neither a repository nor a git remote names none", () => {
 });
 
 test("a repository the manifest names on another host is not replaced by the git remote", () => {
-  expect(packageLineOf({ manifest: { repository: "https://gitlab.com/acme/flows" }, maybeGitRemoteUrl: Option.some("https://github.com/acme/flows") })).toEqual([NO_REPOSITORY]);
+  expect(packageLineOf({ manifest: { repository: "https://gitlab.com/acme/flows" }, maybeGitRemoteUrl: Option.some("https://github.com/acme/flows") })).toEqual(
+    [NO_REPOSITORY],
+  );
 });

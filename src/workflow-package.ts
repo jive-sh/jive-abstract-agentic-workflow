@@ -1,10 +1,12 @@
 import { Array as Arr, Option, pipe, Schema, String as Str } from "effect";
 
-export const WorkflowManifest = Schema.fromJsonString(Schema.Struct({
-  name: Schema.NonEmptyString,
-  version: Schema.NonEmptyString,
-  repository: Schema.OptionFromOptionalKey(Schema.Union([Schema.String, Schema.Struct({ url: Schema.String })])),
-}));
+export const WorkflowManifest = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.NonEmptyString,
+    version: Schema.NonEmptyString,
+    repository: Schema.OptionFromOptionalKey(Schema.Union([Schema.String, Schema.Struct({ url: Schema.String })])),
+  }),
+);
 
 /** The platform's `WorkflowPackage`, as a generated definition carries it. */
 export const SourcePackage = Schema.Struct({
@@ -21,7 +23,10 @@ const GITHUB_REPOSITORY = /^(?:(?:git\+)?https:\/\/github\.com\/|(?:git\+)?ssh:\
  * package is built in. jive-abstract-library refuses `repository` in a source manifest and publishes it from that same
  * remote, so a workflow package built with it names its repository only through the remote.
  */
-export function workflowPackageOf(input: { readonly manifest: typeof WorkflowManifest.Type; readonly maybeGitRemoteUrl: Option.Option<string> }): typeof SourcePackage.Type {
+export function workflowPackageOf(input: {
+  readonly manifest: typeof WorkflowManifest.Type;
+  readonly maybeGitRemoteUrl: Option.Option<string>;
+}): typeof SourcePackage.Type {
   const { manifest } = input;
   return {
     name: manifest.name,

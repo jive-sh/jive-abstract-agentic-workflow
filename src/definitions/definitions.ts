@@ -105,8 +105,7 @@ export interface PackageDefinitions {
 }
 
 export type ModuleExports =
-  | { readonly _tag: "Loaded"; readonly exports: ReadonlyMap<string, ExportedValue> }
-  | { readonly _tag: "NotLoadable"; readonly reason: string };
+  { readonly _tag: "Loaded"; readonly exports: ReadonlyMap<string, ExportedValue> } | { readonly _tag: "NotLoadable"; readonly reason: string };
 
 const formatIssue = SchemaIssue.makeFormatterDefault();
 const decodeRunnableStep = Schema.decodeUnknownResult(RunnableStep);

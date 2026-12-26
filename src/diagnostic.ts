@@ -6,5 +6,4 @@ export interface Diagnostic {
   readonly message: string;
 }
 
-export const formatDiagnostic = (diagnostic: Diagnostic): string =>
-  `${diagnostic.file}:${diagnostic.line} (${diagnostic.element}): ${diagnostic.message}`;
+export const formatDiagnostic = (diagnostic: Diagnostic): string => `${diagnostic.file}:${diagnostic.line} (${diagnostic.element}): ${diagnostic.message}`;
