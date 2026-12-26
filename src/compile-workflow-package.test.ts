@@ -7,6 +7,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as ts from "typescript";
 import { compileWorkflowPackage } from "./compile-workflow-package";
+import { formatDiagnostic } from "./diagnostic";
 import type { GeneratedFile } from "./emit-workflow-definition";
 import { answer, answerAComment, checkReply, commentTask } from "./fixtures/limited-loop/src";
 import { workflowNames as limitedLoopWorkflowNames } from "./fixtures/limited-loop/src/generated/workflow-names";
@@ -289,6 +290,32 @@ describe("compileWorkflowPackage", () => {
       change(join(packageRoot, "workflows/decompile-game.bpmn"), / jive:each="functions"|<bpmn:multiInstanceLoopCharacteristics.*\/>/g, "");
       const files = await compile({ packageRoot, maybeGitRemoteUrl: Option.none() });
       expect(contentsOf(files, "src/generated/decompileGame.ts")).toContain('{ from: { step: "matchAFunction", endState: "behaves" }, to: { end: "every function behaves" } }');
+    } finally {
+      rmSync(packageRoot, { recursive: true, force: true });
+    }
+  });
+
+  /** Each wrote src/generated/matchAFunction.ts, and the last one written was the package's workflow. */
+  test("fails on two diagrams that name one export, naming both, beside every other problem", async () => {
+    const packageRoot = join(import.meta.dir, "../.scratch", Bun.randomUUIDv7());
+    const workflows = join(packageRoot, "workflows");
+    try {
+      cpSync(FIXTURE_PACKAGE, packageRoot, { recursive: true });
+      const diagram = readFileSync(join(workflows, "match-a-function.bpmn"), "utf8");
+      const line = diagram.split("\n").findIndex((text) => text.includes("<bpmn:process ")) + 1;
+      // The folder's first diagram.
+      writeFileSync(join(workflows, "another-match.bpmn"), diagram.replace('<bpmn:process id="matchAFunction"', '\n<bpmn:process id="anotherMatch"'));
+      writeFileSync(join(workflows, "match-once-more.bpmn"), diagram.replace('jive:end="behaves"', 'jive:end="behaved"'));
+      const result = await Effect.runPromise(
+        Effect.result(Effect.provide(compileWorkflowPackage({ packageRoot, maybeGitRemoteUrl: Option.none() }), [BunServices.layer, ModuleLoaderLive])),
+      );
+      const problems = Result.isFailure(result) && result.failure._tag === "WorkflowContractInvalid" ? result.failure.diagnostics.map(formatDiagnostic) : [];
+      const says = `jive:export="matchAFunction" is the export of workflows/another-match.bpmn too, at line ${line + 1}: both would compile into src/generated/matchAFunction.ts, so each diagram names an export of its own`;
+      expect(problems).toEqual([
+        `workflows/match-a-function.bpmn:${line} (matchAFunction): ${says}`,
+        `workflows/match-once-more.bpmn:${line} (matchAFunction): ${says}`,
+        expect.stringMatching(/^workflows\/match-once-more\.bpmn:\d+ \(endBehaves\): the workflow has no end state "behaved"/),
+      ]);
     } finally {
       rmSync(packageRoot, { recursive: true, force: true });
     }

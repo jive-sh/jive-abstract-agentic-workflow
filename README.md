@@ -187,6 +187,8 @@ every problem in every diagram is reported at once:
   step's end states, is the end state the flow itself leaves on, or names an end state whose own flow has a limit too;
 - an end event naming an end state the settings don't declare;
 - a step that appears twice, or that nothing leads to;
+- two diagrams whose processes name one `jive:export`, which names the generated file (0.9.0; the second used to overwrite
+  the first without a word);
 - an element without an `id`, and a flow that starts at or leads to something outside the workflow's flow, such as an
   annotation (0.9.0; such a step, event, gateway or flow used to be left out of the compiled workflow without a word);
 - a `jive:` attribute the extension doesn't define, XML that isn't BPMN, or a BPMN element a workflow can't run yet

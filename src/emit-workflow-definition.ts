@@ -11,6 +11,8 @@ export interface GeneratedFile {
 export const PLATFORM_MODULE = "@jive-sh/workflow-platform";
 /** Inside `src/`, because a library built with jive-abstract-library publishes its `src/` tree. */
 export const GENERATED_FOLDER = "src/generated";
+/** The file a workflow is compiled into, named by its export. */
+export const definitionPath = (exportName: string): string => `${GENERATED_FOLDER}/${exportName}.ts`;
 
 const literal = (value: unknown): string => JSON.stringify(value);
 const encodeSourcePackage = Schema.encodeSync(SourcePackage);
@@ -118,5 +120,5 @@ export const emitWorkflowDefinition = (input: {
     "});",
     "",
   ].join("\n");
-  return { path: `${GENERATED_FOLDER}/${exportName}.ts`, contents };
+  return { path: definitionPath(exportName), contents };
 };

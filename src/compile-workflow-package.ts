@@ -1,6 +1,6 @@
-import { Data, Effect, FileSystem, Option, Path, pipe, Result, Schema } from "effect";
+import { Array as Arr, Data, Effect, FileSystem, Option, Path, pipe, Result, Schema } from "effect";
 import { emitPackageWorkflowNames, emitPackageWorkflows } from "./emit-package-workflows";
-import { emitWorkflowDefinition, type GeneratedFile } from "./emit-workflow-definition";
+import { definitionPath, emitWorkflowDefinition, type GeneratedFile } from "./emit-workflow-definition";
 import { decodeExportedValue, type ModuleExports, type PackageDefinitions } from "./definitions/definitions";
 import { readWorkflowDiagram } from "./bpmn/read-workflow-diagram";
 import type { WorkflowDiagram } from "./bpmn/workflow-diagram";
@@ -39,6 +39,31 @@ const workflowOf = (diagram: WorkflowDiagram) =>
   Option.flatMap(diagram.process, (process) =>
     Option.zipWith(process.exportName, process.modulePath, (exportName, modulePath) => ({ exportName, modulePath })),
   );
+
+/** A problem for each diagram that names the export of one before it, since both would compile into one file. */
+const sharedExportProblems = (diagrams: ReadonlyArray<WorkflowDiagram>): ReadonlyArray<Diagnostic> => {
+  const workflows = diagrams.flatMap(({ file, process: maybeProcess }) =>
+    Option.toArray(Option.flatMap(maybeProcess, (process) => Option.map(process.exportName, (exportName) => ({ file, process, exportName })))),
+  );
+  return workflows.flatMap(({ file, process, exportName }, index) =>
+    Option.match(
+      Arr.findFirst(workflows.slice(0, index), (earlier) => earlier.exportName === exportName),
+      {
+        onNone: () => [],
+        onSome: (first) => [
+          {
+            file,
+            line: process.line,
+            element: process.id,
+            message:
+              `jive:export="${exportName}" is the export of ${first.file} too, at line ${first.process.line}:` +
+              ` both would compile into ${definitionPath(exportName)}, so each diagram names an export of its own`,
+          },
+        ],
+      },
+    ),
+  );
+};
 
 /**
  * Compiles every BPMN diagram in a workflow package's `workflows/` folder: reads it, validates it against the definitions
@@ -94,7 +119,7 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
   );
   const definitions: PackageDefinitions = { indexModulePath: INDEX_MODULE, indexExports: indexExports.exports, workflowModules, diagramWorkflows };
 
-  const diagnostics: Array<Diagnostic> = [];
+  const diagnostics: Array<Diagnostic> = [...sharedExportProblems(parsed.map(({ diagram }) => diagram))];
   const graphs: Array<WorkflowGraph> = [];
   for (const { diagram, diagnostics: parseDiagnostics } of parsed) {
     if (parseDiagnostics.length > 0) {
