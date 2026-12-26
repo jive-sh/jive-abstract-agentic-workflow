@@ -1,7 +1,7 @@
 import { modelGroupDeclarationProblems } from "@jive-sh/workflow-platform";
 import { Array as Arr, Option, Predicate, Record, Result, Schema, SchemaIssue } from "effect";
 import type { DiagramFlow, DiagramNode, DiagramProcess, WorkflowDiagram } from "../bpmn/workflow-diagram";
-import { encodeModelGroup, encodeModelUse, type ExportedValue, type PackageDefinitions } from "../definitions/definitions";
+import type { ExportedValue, PackageDefinitions } from "../definitions/definitions";
 import type { Diagnostic } from "../diagnostic";
 import {
   EACH_STEP_END_STATE,
@@ -261,9 +261,9 @@ export const validateWorkflowDiagram = (input: {
             ...common,
             kind: exported.kind,
             endStates: exported.endStates,
-            maybeOutcomeLabels: exported.maybeOutcomeLabels,
+            outcomeLabels: exported.outcomeLabels,
             maybeModelGroup: exported.maybeModelGroup,
-            maybeActivity: exported.maybeActivity,
+            maybeActivityKind: exported.maybeActivityKind,
           }
         : {
             ...common,
@@ -280,8 +280,8 @@ export const validateWorkflowDiagram = (input: {
       report(node, `${workflowName}: step ${exportName} has no outcomes`);
       return;
     }
-    if (step.kind !== "workflow" && Option.isSome(step.maybeOutcomeLabels)) {
-      for (const id of step.maybeOutcomeLabels.value.keys()) {
+    if (step.kind !== "workflow") {
+      for (const id of step.outcomeLabels.keys()) {
         if (!step.endStates.includes(id)) report(node, `${workflowName}: step ${exportName} labels unknown outcome "${id}"`);
       }
     }
@@ -500,17 +500,17 @@ export const validateWorkflowDiagram = (input: {
     const usersOf = (group: string) => steps.filter(({ step }) => Option.contains(step.maybeModelGroup, group));
     const declarationProblems = modelGroupDeclarationProblems({
       resources,
-      modelGroups: Record.map(modelGroups, (group) => encodeModelGroup(group)),
+      modelGroups,
       steps: steps
         .filter(({ step }) => !Option.exists(step.maybeModelGroup, (group) => invalidGroups.has(group)))
-        .map(({ step }) => ({ id: step.exportName, kind: step.kind, ...encodeModelUse({ activity: step.maybeActivity, modelGroup: step.maybeModelGroup }) })),
+        .map(({ step: { exportName, kind, maybeActivityKind, maybeModelGroup } }) => ({ id: exportName, kind, maybeActivityKind, maybeModelGroup })),
     });
     const problems = [
       // The platform names the step a problem is in, or else the group.
       ...declarationProblems.map((problem) => ({
         message: problem.message,
-        affected: Option.match(Option.fromUndefinedOr(problem.step), {
-          onNone: () => Option.toArray(Option.fromUndefinedOr(problem.group)).flatMap(usersOf),
+        affected: Option.match(problem.maybeStep, {
+          onNone: () => Option.toArray(problem.maybeGroup).flatMap(usersOf),
           onSome: (id) => steps.filter(({ step }) => step.exportName === id),
         }),
       })),
@@ -663,7 +663,7 @@ export const validateWorkflowDiagram = (input: {
     } = input;
     const connected = connect({ from: { _tag: "StepEnd", step: step.exportName, endState }, flow, limit: input.limit });
     if (!connected || Option.isNone(flow.guard)) return;
-    if (step.kind !== "workflow" && Option.exists(step.maybeOutcomeLabels, (labels) => labels.has(endState))) {
+    if (step.kind !== "workflow" && step.outcomeLabels.has(endState)) {
       report(flow, `${workflowName} › ${step.exportName}: outcome "${endState}" already has a label in code, remove jive:guard`);
       return;
     }

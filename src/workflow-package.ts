@@ -18,7 +18,7 @@ export const SourcePackage = Schema.Struct({
 const GITHUB_REPOSITORY = /^(?:(?:git\+)?https:\/\/github\.com\/|(?:git\+)?ssh:\/\/git@github\.com\/|git@github\.com:|github:)([\w.-]+\/[\w.-]+)\/?$/;
 
 /**
- * The package a compiled workflow comes from, which its definition carries (`Workflow.make({ package })`): the manifest's
+ * The package a compiled workflow comes from, which its definition carries (`Workflow.make({ maybePackage })`): the manifest's
  * name and version, and the GitHub repository the manifest's `repository` names or, when it names none, the git remote the
  * package is built in. jive-abstract-library refuses `repository` in a source manifest and publishes it from that same
  * remote, so a workflow package built with it names its repository only through the remote.

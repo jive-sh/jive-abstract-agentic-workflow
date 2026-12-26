@@ -1,37 +1,40 @@
 import { Workflow } from "@jive-sh/workflow-platform";
 import { programTask } from "./decompile-game";
+import { turnTask } from "./full-byte-check";
 import { functionTask, inference } from "./match-a-function";
 
 export { decompileGame, programTask } from "./decompile-game";
 export { functionTask, matchAFunction } from "./match-a-function";
 
-const runnable = <const EndState extends string>(input: { readonly kind: "code"; readonly endStates: readonly [EndState, ...EndState[]] }) => ({
-  ...input,
-  access: { services: [] },
+const coded = <const EndState extends string>(...endStates: readonly [EndState, ...EndState[]]) => ({
+  ...Workflow.STEP_DEFAULTS,
+  endStates,
   run: function* () {
-    return { endState: input.endStates[0] };
+    return Workflow.outcome(endStates[0]);
   },
 });
 
 const builtWorkflow = <const EndState extends string>(input: { readonly name: string; readonly endStates: readonly [EndState, ...EndState[]] }) =>
   Workflow.make({
+    ...Workflow.WORKFLOW_DEFAULTS,
     ...input,
     task: functionTask,
     budgets: { agents: 0, cpu: 1 },
-    events: { task: { kind: "task" } },
-    steps: () => ({ work: runnable({ kind: "code", endStates: input.endStates }) }),
+    events: { task: { ...Workflow.EVENT_DEFAULTS, kind: "task" } },
+    steps: (step) => ({ work: step.code(coded(...input.endStates)) }),
     lines: [
-      { from: { event: "task" }, to: { step: "work" } },
-      ...input.endStates.map((endState) => ({ from: { step: "work", endState }, to: { end: endState } }) as const),
+      { ...Workflow.LINE_DEFAULTS, from: { event: "task" }, to: { step: "work" } },
+      ...input.endStates.map((endState) => ({ ...Workflow.LINE_DEFAULTS, from: { step: "work", endState }, to: { end: endState } }) as const),
     ],
   });
 
 export const decompile = builtWorkflow({ name: "decompile", endStates: ["matched", "no progress"] });
-export const learnFromBlocked = Workflow.stepsOf(functionTask, inference.modelGroups).agent({
+export const learnFromBlocked = Workflow.stepsWithModelsOf(functionTask, inference.modelGroups).agent({
+  ...Workflow.STEP_DEFAULTS,
   modelGroup: "writing",
   endStates: ["nothing new", "found something new"],
   run: function* () {
-    return { endState: "nothing new" as const };
+    return Workflow.outcome("nothing new");
   },
 });
 export const fitTheSource = builtWorkflow({ name: "fitTheSource", endStates: ["fitted"] });
@@ -39,25 +42,28 @@ export const build = builtWorkflow({ name: "build", endStates: ["built"] });
 export const behave = builtWorkflow({ name: "behave", endStates: ["behaves"] });
 
 export const findFunctions = builtWorkflow({ name: "findFunctions", endStates: ["found"] });
-export const link = runnable({ kind: "code", endStates: ["linked"] });
-const program = Workflow.stepsOf(programTask, inference.modelGroups);
+const code = Workflow.stepsOf(programTask);
+export const link = code.code(coded("linked"));
+const program = Workflow.stepsWithModelsOf(programTask, inference.modelGroups);
 export const supplyWindowsCalls = program.agent({
+  ...Workflow.STEP_DEFAULTS,
   modelGroup: "writing",
   endStates: ["supplied"],
   run: function* () {
-    return { endState: "supplied" as const };
+    return Workflow.outcome("supplied");
   },
 });
 export const runInTheBrowser = program.agent({
+  ...Workflow.STEP_DEFAULTS,
   modelGroup: "writing",
   endStates: ["runs"],
   run: function* () {
-    return { endState: "runs" as const };
+    return Workflow.outcome("runs");
   },
 });
-export const byteCoverage = runnable({ kind: "code", endStates: ["measured"] });
-export const compositionProof = runnable({ kind: "code", endStates: ["proven"] });
-export const fullByteCheck = runnable({ kind: "code", endStates: ["checked"] });
-export const bankClosestTrials = runnable({ kind: "code", endStates: ["banked"] });
+export const byteCoverage = code.code(coded("measured"));
+export const compositionProof = code.code(coded("proven"));
+export const fullByteCheck = Workflow.stepsOf(turnTask).code(coded("checked"));
+export const bankClosestTrials = code.code(coded("banked"));
 
 export const notAStep = "a plain string";

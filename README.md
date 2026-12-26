@@ -14,6 +14,16 @@ one second on every push, and the definitions would load every step's code into 
 the implementations of the standard interfaces steps use, such as saving files and running agents. A workflow
 declares the resources and models it needs. The organization binds its resource names to connector accounts.
 
+## Upgrading to 0.10.0
+
+0.10.0 compiles for `@jive-sh/workflow-platform` 5.0. The diagrams stay as they are, and so do each workflow's graph and version.
+
+1. Set `@jive-sh/workflow-platform` to `^5.0.0` in the package's peer dependencies and to `5.0.0` in its dev dependencies.
+2. Write the steps as the platform's [Upgrading to 5.0](https://github.com/jive-sh/workflow-platform#upgrading-to-50) says. The
+   settings keep `task`, `endStates`, `budgets`, `resources` and `modelGroups`. `retention` and `inProgress` are
+   `maybeRetention` and `maybeInProgress`.
+3. Run `bun run compile`. It refuses a step that isn't one of 5.0, and a setting under its old name.
+
 ## A workflow package
 
 ```
@@ -72,9 +82,8 @@ one was on `PATH`.
 
 ## Choosing models
 
-Compiler 0.8.0 and later uses `@jive-sh/workflow-platform` 4.0.0. When upgrading, update the platform dependency,
-declare groups in the workflow settings, assign each model-using step and regenerate the package with
-`bun run compile`. Code-only workflows need no model groups.
+A package whose steps use a model declares groups in its workflow settings and assigns each such step one. Code-only
+workflows need no model groups.
 
 In [Answer a comment](src/fixtures/limited-loop/src/answer-a-comment.ts), the settings declare two accounts
 that offer the same model. The order of the choices determines which account the workflow tries first.
@@ -101,11 +110,11 @@ const settings = {
   },
 } as const
 
-const step = Workflow.stepsOf(settings.task, settings.modelGroups)
+const step = Workflow.stepsWithModelsOf(settings.task, settings.modelGroups)
 ```
 
 In the [step exports](src/fixtures/limited-loop/src/index.ts), `step.agent` selects `modelGroup: "drafting"`.
-A classification step uses `step.code` with `activity.kind` set to `"decision"` and `modelGroup: "checking"`.
+A classification step uses `step.decision` with its `activity` and `modelGroup: "checking"`.
 Ordinary code and human steps omit `modelGroup`. Multiple steps can share a group. The generated workflow
 imports the steps and spreads the settings into `Workflow.make`, which grants each step access to its group’s
 resources. Keep the choices and assignments in TypeScript.
@@ -139,12 +148,12 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 ## Inputs and outcomes
 
 Set a start event’s `name` to the title readers should see, such as `Greeting requested` or `Every day`.
-The compiler carries it into `events` as `title`. Omitting the name keeps the platform’s default title.
+The compiler carries it into `events` as `maybeTitle`. Omitting the name keeps the platform’s default title.
 Changing a title leaves the event ID and route intact.
 
 Declare each step’s possible returns once in `endStates`. Each ID selects one outgoing queue. For example,
 `endStates: [{ id: "drafted", label: "Ready for review" }]` gives the step one flow out. Its code returns
-`{ endState: "drafted" }`. A step with several outcomes leads into an exclusive gateway. Name each outgoing
+`Workflow.outcome("drafted")`. A step with several outcomes leads into an exclusive gateway. Name each outgoing
 sequence flow with its outcome ID, even when two flows have the same destination.
 
 An outcome declared as a string can take its label from `jive:guard` on that flow. For example,
@@ -162,7 +171,7 @@ read the activity diagram from the same definition the workers run. The organiza
 - The process `name` sets the title. The workflow ID still comes from `jive:export`.
 - For a task or request triggered by a resource, set both `jive:resource="workflow-diagram"` and
   `jive:eventTypes="comment reaction"` on the start event. Separate event names with spaces. Omit both for direct enqueueing.
-- Set `activity` on a code or agent step to describe its work, question and effects.
+- Set `maybeActivity` on a code or agent step, and `activity` on a decision, to describe its work, question and effects.
 - On a call activity, include `bpmn:documentation` to describe what the parent waits for. The child step uses the
   call activity’s `name` as its title. This also applies to each item in a parallel call.
 
@@ -174,6 +183,10 @@ every problem in every diagram is reported at once:
 - missing or empty outcome lists, blank or repeated IDs, labels on unknown outcomes, or two labels for one outcome
 - a missing, unknown or wrong-kind model group, an empty list of choices, a missing model or an incompatible resource
 - a step export, task schema or process settings that doesn't exist, or isn't a definition;
+- a step that isn't one of `@jive-sh/workflow-platform` 5, such as one a package built with version 4 exports, and a setting under
+  the name version 4 had for it (0.10.0);
+- `jive:export="workflows"`, whose generated file is the one that lists the package's workflows (0.10.0; the definition used to be
+  lost without a word);
 - a step bound with a kind (`code`, `agent`, `workflow`) other than its export's, or drawn as another BPMN element
   than its kind's;
 - a decision flow named by an end state its step doesn't declare;

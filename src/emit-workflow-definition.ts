@@ -15,46 +15,46 @@ export const GENERATED_FOLDER = "src/generated";
 export const definitionPath = (exportName: string): string => `${GENERATED_FOLDER}/${exportName}.ts`;
 
 const literal = (value: unknown): string => JSON.stringify(value);
+/** An object of the platform's defaults, then what the diagram says. Nothing that may be missing is written when it is. */
+const overDefaults = (defaults: string, ...fields: ReadonlyArray<string>): string => `{ ${[`...Workflow.${defaults}`, ...fields].join(", ")} }`;
+const maybeField = (name: string, maybeCode: Option.Option<string>): ReadonlyArray<string> =>
+  Option.toArray(Option.map(maybeCode, (code) => `${name}: Option.some(${code})`));
+const maybeLiteral = (name: string, maybeValue: Option.Option<unknown>) => maybeField(name, Option.map(maybeValue, literal));
 const encodeSourcePackage = Schema.encodeSync(SourcePackage);
 
 /** `./src/match-a-function.ts`, a path from the package root, imported from a file in `src/generated/`. */
 const importFromGeneratedFolder = (modulePath: string): string => `../${modulePath.replace(/^\.\/src\//, "").replace(/\.tsx?$/, "")}`;
 
-const eventLiteral = (event: WorkflowEvent): string => {
-  const header = `{ kind: ${literal(event.kind)}${Option.isSome(event.title) ? `, title: ${literal(event.title.value)}` : ""}`;
+const eventFields = (event: WorkflowEvent): ReadonlyArray<string> => {
   switch (event.kind) {
     case "task":
     case "request":
-      return `${header}${Option.isSome(event.source) ? `, source: ${literal(event.source.value)}` : ""} }`;
+      return maybeLiteral("maybeSource", event.source);
     case "list":
-      return `${header}, key: ${literal(event.key)}, leftAs: ${literal(event.leftAs)} }`;
+      return [`key: ${literal(event.key)}`, `leftAs: ${literal(event.leftAs)}`];
     case "change":
-      return Option.match(event.resumes, {
-        onNone: () => `${header}, field: ${literal(event.field)} }`,
-        onSome: (endState) => `${header}, field: ${literal(event.field)}, resumes: ${literal(endState)} }`,
-      });
+      return [`field: ${literal(event.field)}`, ...maybeLiteral("maybeResumes", event.resumes)];
     case "timer":
       // Its turn task is what the task schema decodes from the export jive:turn names, else from {}; the validator checks both.
-      return Option.match(event.turn, {
-        onNone: () => `${header}, everyMs: ${event.everyMs} }`,
-        onSome: (turn) => `${header}, everyMs: ${event.everyMs}, fields: ${turn} }`,
-      });
+      return [`everyMs: ${event.everyMs}`, ...Option.toArray(Option.map(event.turn, (turn) => `turnFields: Workflow.turnWith(${turn})`))];
   }
 };
+const eventLiteral = (event: WorkflowEvent): string =>
+  overDefaults("EVENT_DEFAULTS", `kind: ${literal(event.kind)}`, ...maybeLiteral("maybeTitle", event.title), ...eventFields(event));
 
 const childLiteral = (step: Extract<WorkflowStep, { kind: "workflow" }>): string => {
-  const activity = Option.isSome(step.description) ? `, activity: ${literal({ title: step.label, description: step.description.value })}` : "";
-  const child = `workflow: ${step.exportName}${activity}`;
-  const maybeEach = step.each;
-  return Option.isSome(maybeEach)
-    ? Option.match(step.collect, {
-        onNone: () => `step.each({ ${child}, each: ${literal(maybeEach.value)} })`,
-        onSome: (collect) =>
-          `step.each({ ${child}, each: ${literal(maybeEach.value)}, collect: { endState: ${literal(collect.endState)}, into: ${literal(collect.into)} } })`,
-      })
-    : step.returns.length > 0
-      ? `step.workflow({ ${child}, returns: [${step.returns.map(literal).join(", ")}] })`
-      : `step.workflow({ ${child} })`;
+  const maybeActivity = Option.map(step.description, (description) =>
+    overDefaults("ACTIVITY_DEFAULTS", `title: ${literal(step.label)}`, `description: ${literal(description)}`),
+  );
+  const child = [`workflow: ${step.exportName}`, ...maybeField("maybeActivity", maybeActivity)];
+  return Option.match(step.each, {
+    onNone: () =>
+      `step.workflow(${overDefaults("STEP_DEFAULTS", ...child, ...(step.returns.length > 0 ? [`returns: [${step.returns.map(literal).join(", ")}]`] : []))})`,
+    onSome: (each) => {
+      const maybeCollect = Option.map(step.collect, ({ endState, into }) => `{ endState: ${literal(endState)}, into: ${literal(into)} } as const`);
+      return `step.each(${overDefaults("STEP_DEFAULTS", ...child, `each: ${literal(each)}`, ...maybeField("maybeCollect", maybeCollect))})`;
+    },
+  });
 };
 
 const stepLiteral = (step: WorkflowStep): string => {
@@ -68,8 +68,8 @@ const sourceLiteral = (from: LineSource): string =>
   from._tag === "Event" ? `{ event: ${literal(from.event)} }` : `{ step: ${literal(from.step)}, endState: ${literal(from.endState)} }`;
 const targetLiteral = (to: LineTarget): string => (to._tag === "Step" ? `{ step: ${literal(to.step)} }` : `{ end: ${literal(to.endState)} }`);
 const lineLiteral = (line: WorkflowLine): string => {
-  const cap = Option.isSome(line.limit) ? `, limit: { times: ${line.limit.value.times}, giveUp: ${literal(line.limit.value.giveUp)} }` : "";
-  return `{ from: ${sourceLiteral(line.from)}, to: ${targetLiteral(line.to)}${cap} }`;
+  const maybeLimit = Option.map(line.limit, ({ times, giveUp }) => `{ times: ${times}, giveUp: ${literal(giveUp)} } as const`);
+  return overDefaults("LINE_DEFAULTS", `from: ${sourceLiteral(line.from)}`, `to: ${targetLiteral(line.to)}`, ...maybeField("maybeLimit", maybeLimit));
 };
 
 /**
@@ -91,19 +91,20 @@ export const emitWorkflowDefinition = (input: {
     ...new Set([...graph.steps.filter((step) => step.kind !== "workflow" || step.definedBy === "index").map((step) => step.exportName), ...turns]),
   ];
   const fromDiagrams = graph.steps.flatMap((step) => (step.kind === "workflow" && step.definedBy === "diagram" ? [step.exportName] : []));
-  const contents = [
-    `// Generated by jive-abstract-agentic-workflow from ${graph.source}. Change the diagram or the step code, never this file.`,
-    `import { Workflow } from "${PLATFORM_MODULE}";`,
+  const imports = [
     ...(fromIndex.length > 0 ? [`import { ${fromIndex.join(", ")} } from "${importFromGeneratedFolder(input.indexModulePath)}";`] : []),
     `import { ${exportName} as settings } from "${importFromGeneratedFolder(graph.workflow.modulePath)}";`,
     ...fromDiagrams.map((name) => `import { ${name} } from "./${name}";`),
-    "",
+  ];
+  const line = (fields: ReadonlyArray<string>) => fields.map((field) => `  ${field},`);
+  const definition = [
     `export const ${exportName} = Workflow.make({`,
+    "  ...Workflow.WORKFLOW_DEFAULTS,",
     `  name: ${literal(exportName)},`,
-    ...(Option.isSome(graph.title) ? [`  title: ${literal(graph.title.value)},`] : []),
+    ...line(maybeLiteral("maybeTitle", graph.title)),
     "  ...settings,",
-    ...Option.match(graph.description, { onNone: () => [], onSome: (description) => [`  description: ${literal(description)},`] }),
-    ...Option.match(input.maybeSourcePackage, { onNone: () => [], onSome: (sourcePackage) => [`  package: ${literal(encodeSourcePackage(sourcePackage))},`] }),
+    ...line(maybeLiteral("maybeDescription", graph.description)),
+    ...line(maybeLiteral("maybePackage", Option.map(input.maybeSourcePackage, encodeSourcePackage))),
     "  events: {",
     ...graph.events.map((event) => `    ${literal(event.id)}: ${eventLiteral(event)},`),
     "  },",
@@ -111,10 +112,19 @@ export const emitWorkflowDefinition = (input: {
     ...graph.steps.map((step) => `    ${stepLiteral(step)},`),
     "  }),",
     "  lines: [",
-    ...graph.lines.map((line) => `    ${lineLiteral(line)},`),
+    ...graph.lines.map((each) => `    ${lineLiteral(each)},`),
     "  ],",
     "});",
     "",
+  ].join("\n");
+  const contents = [
+    `// Generated by jive-abstract-agentic-workflow from ${graph.source}. Change the diagram or the step code, never this file.`,
+    `import { Workflow } from "${PLATFORM_MODULE}";`,
+    // Only where it is used: a package's type check refuses an import nothing uses.
+    ...(definition.includes("Option.some(") ? ['import { Option } from "effect";'] : []),
+    ...imports,
+    "",
+    definition,
   ].join("\n");
   return { path: definitionPath(exportName), contents };
 };

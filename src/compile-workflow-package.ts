@@ -1,5 +1,5 @@
 import { Array as Arr, Data, Effect, FileSystem, Option, Path, pipe, Result, Schema } from "effect";
-import { emitPackageWorkflowNames, emitPackageWorkflows } from "./emit-package-workflows";
+import { emitPackageWorkflowNames, emitPackageWorkflows, PACKAGE_WORKFLOWS_MODULE } from "./emit-package-workflows";
 import { definitionPath, emitWorkflowDefinition, type GeneratedFile } from "./emit-workflow-definition";
 import { decodeExportedValue, type ModuleExports, type PackageDefinitions } from "./definitions/definitions";
 import { readWorkflowDiagram } from "./bpmn/read-workflow-diagram";
@@ -37,11 +37,28 @@ const workflowOf = (diagram: WorkflowDiagram) =>
     Option.zipWith(process.exportName, process.modulePath, (exportName, modulePath) => ({ exportName, modulePath })),
   );
 
-/** A problem for each diagram that names the export of one before it, since both would compile into one file. */
-const sharedExportProblems = (diagrams: ReadonlyArray<WorkflowDiagram>): ReadonlyArray<Diagnostic> => {
-  const workflows = diagrams.flatMap(({ file, process: maybeProcess }) =>
+/** Each diagram's process that names an export, with its file. */
+const exportsOf = (diagrams: ReadonlyArray<WorkflowDiagram>) =>
+  diagrams.flatMap(({ file, process: maybeProcess }) =>
     Option.toArray(Option.flatMap(maybeProcess, (process) => Option.map(process.exportName, (exportName) => ({ file, process, exportName })))),
   );
+
+/** A problem for a diagram whose definition would be written where the list of the package's workflows is, which is written last. */
+const listExportProblems = (diagrams: ReadonlyArray<WorkflowDiagram>): ReadonlyArray<Diagnostic> =>
+  exportsOf(diagrams)
+    .filter(({ exportName }) => definitionPath(exportName) === PACKAGE_WORKFLOWS_MODULE)
+    .map(({ file, process, exportName }) => ({
+      file,
+      line: process.line,
+      element: process.id,
+      message:
+        `jive:export="${exportName}" would compile into ${PACKAGE_WORKFLOWS_MODULE}, which lists the package's workflows:` +
+        " the list would take the definition's place, so give the workflow another export",
+    }));
+
+/** A problem for each diagram that names the export of one before it, since both would compile into one file. */
+const sharedExportProblems = (diagrams: ReadonlyArray<WorkflowDiagram>): ReadonlyArray<Diagnostic> => {
+  const workflows = exportsOf(diagrams);
   return workflows.flatMap(({ file, process, exportName }, index) =>
     Option.match(
       Arr.findFirst(workflows.slice(0, index), (earlier) => earlier.exportName === exportName),
@@ -114,7 +131,8 @@ export const compileWorkflowPackage = Effect.fn("compileWorkflowPackage")(functi
   );
   const definitions: PackageDefinitions = { indexModulePath: INDEX_MODULE, indexExports: indexExports.exports, workflowModules, diagramWorkflows };
 
-  const diagnostics: Array<Diagnostic> = [...sharedExportProblems(parsed.map(({ diagram }) => diagram))];
+  const diagrams = parsed.map(({ diagram }) => diagram);
+  const diagnostics: Array<Diagnostic> = [...listExportProblems(diagrams), ...sharedExportProblems(diagrams)];
   const graphs: Array<WorkflowGraph> = [];
   for (const { diagram, diagnostics: parseDiagnostics } of parsed) {
     if (parseDiagnostics.length > 0) {

@@ -106,7 +106,7 @@ const withHook = async (
 };
 
 const unchanged = () => {};
-const packageLine = (repository: string) => `  package: {"name":"jive-agentic-workflow-sample","version":"0.1.0"${repository}},`;
+const packageLine = (repository: string) => `  maybePackage: Option.some({"name":"jive-agentic-workflow-sample","version":"0.1.0"${repository}}),`;
 
 describe("the build hook", () => {
   test("compiles the diagrams, runs jive-abstract-library's build, then exports the workflows and their names", async () => {

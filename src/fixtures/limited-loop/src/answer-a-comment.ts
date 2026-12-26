@@ -1,7 +1,7 @@
 import { TaskSchema } from "@jive-sh/workflow-platform";
 import { Schema } from "effect";
 
-export const commentTask = TaskSchema.make({ fields: Schema.Struct({ comment: Schema.String }), files: [] });
+export const commentTask = TaskSchema.make({ fields: Schema.Struct({ comment: Schema.String }) });
 
 /** The workflow's settings; its flow is workflows/answer-a-comment.bpmn. */
 export const answerAComment = {

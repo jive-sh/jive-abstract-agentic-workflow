@@ -13,7 +13,7 @@ workflow’s `graph` to read the diagram.
 
 This code step needs no model. For an agent or classification step, declare
 [resources and model groups](https://github.com/jive-sh/jive-abstract-agentic-workflow#choosing-models) in
-the workflow settings, pass `sampleWorkflow.modelGroups` as the second argument to `Workflow.stepsOf` and
+the workflow settings, build the steps with `Workflow.stepsWithModelsOf(sampleTask, sampleWorkflow.modelGroups)` and
 select the group by name on the step.
 
 `bun run compile` checks the diagram against that code and writes `src/generated/`, a call of

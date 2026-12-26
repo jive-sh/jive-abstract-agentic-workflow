@@ -8,24 +8,32 @@ import { absentAsEmptyList } from "../absent-as-empty-list";
  */
 const NonBlank = Schema.String.check(Schema.isPattern(/\S/));
 const EndStates = Schema.NonEmptyArray(NonBlank).check(Schema.isUnique());
+/** A list the platform holds in an Option, empty for none. */
+const orEmpty = <A>(maybeList: Option.Option<ReadonlyArray<A>>) => Option.getOrElse(maybeList, () => []);
 
 const isFunction = (value: unknown): value is (...args: ReadonlyArray<never>) => unknown => typeof value === "function";
 /** The platform's `TaskSchema.make` takes only a schema that decodes on its own, without a service. */
 const isFieldsSchema = (value: unknown): value is Schema.Codec<unknown> => Schema.isSchema(value);
 
-/** A code or agent step a worker runs: the platform's `RunnableStep`. */
+/** A code or agent step a worker runs: the platform's `RunnableStep`, as its step builder makes it. */
 const RunnableStep = Schema.Struct({
   kind: Schema.Literals(["code", "agent"]),
   endStates: EndStates,
-  outcomeLabels: Schema.OptionFromOptionalKey(Schema.ReadonlyMap(NonBlank, NonBlank)),
-  modelGroup: Schema.OptionFromOptionalKey(Schema.String),
-  activity: Schema.OptionFromOptionalKey(Schema.Struct({ kind: Schema.OptionFromOptionalKey(Schema.Literals(["decision", "human"])) })),
+  outcomeLabels: Schema.ReadonlyMap(NonBlank, NonBlank),
+  maybeModelGroup: Schema.Option(Schema.String),
+  maybeActivity: Schema.Option(Schema.Struct({ kind: Schema.Literals(["code", "decision", "human"]) })),
   run: Schema.declare(isFunction),
   // An inputs gate's (`step.inputsChanged`): the workflow's end states a turn settles its fingerprint by.
-  inputsSettledBy: absentAsEmptyList(Schema.String),
-  // The workflow's resources its access names. A step written as a plain object may have no access.
-  access: Schema.Struct({ resources: absentAsEmptyList(Schema.String) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+  maybeInputsSettledBy: Schema.Option(Schema.Array(Schema.String)),
+  // The workflow's resources its access names.
+  access: Schema.Struct({ resources: Schema.Array(Schema.String) }),
 });
+
+/** A step without what every step of version 5 says: one a package built with version 4 exports, or one written as a plain object. */
+const isOfAnotherVersion = (value: unknown): boolean =>
+  Predicate.isObject(value) && "kind" in value && "endStates" in value && "run" in value && !("maybeActivity" in value);
+const STEP_OF_ANOTHER_VERSION =
+  "it isn't a step of @jive-sh/workflow-platform 5: make it with Workflow.stepsOf, and rebuild a package it comes from with version 5";
 
 /** A task schema: the platform's `TaskSchema`, its attribute fields an Effect Schema struct. */
 const TaskSchema = Schema.Struct({
@@ -40,6 +48,20 @@ const ModelGroup = Schema.Struct({
   choices: Schema.Array(Schema.Struct({ resource: Schema.String, model: Schema.String })),
 }).pipe(Schema.encodeKeys({ maybeTitle: "title" }));
 
+/** What version 4 of the platform took in a workflow's settings under another name. Spread into `Workflow.make`, it would be refused only once the workflow is loaded. */
+const OLD_SETTINGS = {
+  title: "maybeTitle",
+  description: "maybeDescription",
+  package: "maybePackage",
+  retention: "maybeRetention",
+  inProgress: "maybeInProgress",
+  review: "maybeReview",
+} as const;
+const oldSettingsIn = (value: object) =>
+  Object.entries(OLD_SETTINGS)
+    .filter(([name]) => name in value)
+    .map(([name, now]) => `${name} is ${now} now`);
+
 /** Everything about a workflow but its flow, which the diagram supplies. */
 const WorkflowSettings = Schema.Struct({
   task: TaskSchema,
@@ -52,10 +74,6 @@ const WorkflowSettings = Schema.Struct({
   // Decode each group separately so malformed choices can be reported at every step that uses them.
   modelGroups: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
-
-/** A group, and a step's use of one, in the form the platform's `modelGroupDeclarationProblems` takes. */
-export const encodeModelGroup = Schema.encodeSync(ModelGroup);
-export const encodeModelUse = Schema.encodeSync(Schema.Struct({ activity: RunnableStep.fields.activity, modelGroup: RunnableStep.fields.modelGroup }));
 
 /** A built workflow another package published: the platform's `WorkflowDefinition`. */
 const BuiltWorkflow = Schema.Struct({
@@ -75,11 +93,11 @@ export interface TaskFields {
 
 /** One export of a module, as the validator sees it. A task is identified by its fields schema, the same object wherever it is used. */
 export type ExportedValue =
-  | (Pick<typeof RunnableStep.Type, "kind" | "endStates" | "inputsSettledBy"> & {
+  | (Pick<typeof RunnableStep.Type, "kind" | "endStates" | "outcomeLabels" | "maybeModelGroup"> & {
       readonly _tag: "RunnableStep";
-      readonly maybeOutcomeLabels: (typeof RunnableStep.Type)["outcomeLabels"];
-      readonly maybeModelGroup: (typeof RunnableStep.Type)["modelGroup"];
-      readonly maybeActivity: (typeof RunnableStep.Type)["activity"];
+      /** Who the step's activity says does the work, where that isn't its code: a classifier or a person. */
+      readonly maybeActivityKind: Option.Option<"decision" | "human">;
+      readonly inputsSettledBy: ReadonlyArray<string>;
       readonly resources: ReadonlyArray<string>;
     })
   | { readonly _tag: "TaskSchema"; readonly fieldsSchema: Schema.Codec<unknown>; readonly task: TaskFields }
@@ -134,6 +152,8 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
   }
   const settings = decodeWorkflowSettings(value);
   if (Result.isSuccess(settings)) {
+    const renamed = Predicate.isObject(value) ? oldSettingsIn(value) : [];
+    if (renamed.length > 0) return { _tag: "NotADefinition", reason: `it is written for @jive-sh/workflow-platform 4: ${renamed.join(", ")}`, value };
     const modelGroups = new Map<string, typeof ModelGroup.Type>();
     const invalidGroups = new Map<string, string>();
     for (const [id, group] of Object.entries(settings.success.modelGroups)) {
@@ -155,18 +175,19 @@ export const decodeExportedValue = (value: unknown): ExportedValue => {
   if (Result.isSuccess(taskSchema)) return { _tag: "TaskSchema", fieldsSchema: taskSchema.success.fields, task: taskFieldsOf(taskSchema.success.fields) };
   const step = decodeRunnableStep(value);
   if (Result.isSuccess(step)) {
-    const { kind, endStates, inputsSettledBy, access } = step.success;
+    const { kind, endStates, outcomeLabels, maybeModelGroup, maybeActivity, maybeInputsSettledBy, access } = step.success;
     return {
       _tag: "RunnableStep",
       kind,
       endStates,
-      maybeOutcomeLabels: step.success.outcomeLabels,
-      maybeModelGroup: step.success.modelGroup,
-      maybeActivity: step.success.activity,
-      inputsSettledBy,
+      outcomeLabels,
+      maybeModelGroup,
+      maybeActivityKind: Option.flatMap(maybeActivity, (activity) => (activity.kind === "code" ? Option.none() : Option.some(activity.kind))),
+      inputsSettledBy: orEmpty(maybeInputsSettledBy),
       resources: access.resources,
     };
   }
+  if (isOfAnotherVersion(value)) return { _tag: "NotADefinition", reason: STEP_OF_ANOTHER_VERSION, value };
   if (Predicate.isObjectOrArray(value) && "task" in value && "budgets" in value) {
     return { _tag: "NotADefinition", reason: formatIssue(settings.failure.issue), value };
   }

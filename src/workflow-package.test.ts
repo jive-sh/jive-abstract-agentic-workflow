@@ -3,7 +3,7 @@ import { Option, Schema } from "effect";
 import { emitWorkflowDefinition } from "./emit-workflow-definition";
 import { WorkflowManifest, workflowPackageOf } from "./workflow-package";
 
-/** The `package` line of a definition compiled from a package with this package.json, built in a repository with this remote. */
+/** The `maybePackage` line of a definition compiled from a package with this package.json, built in a repository with this remote. */
 const packageLineOf = (input: { readonly manifest: object; readonly maybeGitRemoteUrl: Option.Option<string> }) => {
   const manifest = Schema.decodeSync(WorkflowManifest)(JSON.stringify({ version: "1.2.3", name: "acme", ...input.manifest }));
   const { contents } = emitWorkflowDefinition({
@@ -20,11 +20,11 @@ const packageLineOf = (input: { readonly manifest: object; readonly maybeGitRemo
     indexModulePath: "./src/index.ts",
     maybeSourcePackage: Option.some(workflowPackageOf({ manifest, maybeGitRemoteUrl: input.maybeGitRemoteUrl })),
   });
-  return contents.split("\n").filter((line) => line.startsWith("  package:"));
+  return contents.split("\n").filter((line) => line.startsWith("  maybePackage:"));
 };
 
-const ACME = `  package: {"name":"acme","version":"1.2.3","repository":"https://github.com/acme/flows"},`;
-const NO_REPOSITORY = `  package: {"name":"acme","version":"1.2.3"},`;
+const ACME = `  maybePackage: Option.some({"name":"acme","version":"1.2.3","repository":"https://github.com/acme/flows"}),`;
+const NO_REPOSITORY = `  maybePackage: Option.some({"name":"acme","version":"1.2.3"}),`;
 
 test.each([
   { url: "git+https://github.com/acme/flows.git", line: ACME },

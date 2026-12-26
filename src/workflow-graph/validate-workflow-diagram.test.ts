@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Option, Result, Schema, Struct } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readWorkflowDiagram } from "../bpmn/read-workflow-diagram";
@@ -77,11 +77,10 @@ describe("validateWorkflowDiagram", () => {
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     const graph = Result.getOrThrow(validated);
     const emitted = definitionOf(graph);
-    expect(emitted).toContain('title: "Match a function"');
-    expect(emitted).toContain('source: {"resource":"repository","eventTypes":["opened","reopened"]}');
-    expect(emitted).toContain('activity: {"title":"Decompile","description":"Wait for source."}');
+    expect(emitted).toContain('maybeTitle: Option.some("Match a function")');
+    expect(emitted).toContain('maybeSource: Option.some({"resource":"repository","eventTypes":["opened","reopened"]})');
     expect(emitted).toContain(
-      'decompile: Workflow.withOutcomeLabels(step.workflow({ workflow: decompile, activity: {"title":"Decompile","description":"Wait for source."} }), {"matched":"Matches the original"})',
+      'decompile: Workflow.withOutcomeLabels(step.workflow({ ...Workflow.STEP_DEFAULTS, workflow: decompile, maybeActivity: Option.some({ ...Workflow.ACTIVITY_DEFAULTS, title: "Decompile", description: "Wait for source." }) }), {"matched":"Matches the original"})',
     );
     expect(emitted).toContain('endState: "matched" }, to: { step: "fitTheSource" }');
     expect(emitted).not.toContain("guard:");
@@ -195,7 +194,7 @@ describe("validateWorkflowDiagram", () => {
     ]);
   });
 
-  test("a change event that resumes an end state carries it into the graph", async () => {
+  test("a change event that resumes an end state carries it into the graph and the generated workflow", async () => {
     const read = await Effect.runPromise(
       readWorkflowDiagram({
         file: "decompile-game.bpmn",
@@ -203,8 +202,9 @@ describe("validateWorkflowDiagram", () => {
       }),
     );
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
-    const events = Result.isSuccess(validated) ? validated.success.events : [];
-    expect(events).toContainEqual(expect.objectContaining({ id: "change.builtFunctions", kind: "change", resumes: Option.some("banked") }));
+    const graph = Result.getOrThrow(validated);
+    expect(graph.events).toContainEqual(expect.objectContaining({ id: "change.builtFunctions", kind: "change", resumes: Option.some("banked") }));
+    expect(definitionOf(graph)).toContain('field: "builtFunctions", maybeResumes: Option.some("banked") }');
   });
 
   test("fails on a change event resuming an end state the workflow doesn't declare", async () => {
@@ -241,7 +241,7 @@ describe("validateWorkflowDiagram", () => {
     const graph = Result.getOrThrow(validated);
     expect(graph.steps).toContainEqual(expect.objectContaining({ exportName: "decompile", kind: "workflow", returns: ["source"] }));
     const emitted = definitionOf(graph);
-    expect(emitted).toContain('    decompile: step.workflow({ workflow: decompile, returns: ["source"] }),');
+    expect(emitted).toContain('    decompile: step.workflow({ ...Workflow.STEP_DEFAULTS, workflow: decompile, returns: ["source"] }),');
   });
 
   test("fails on jive:returns naming a field the task doesn't have, or on a step that isn't a workflow", async () => {
@@ -263,7 +263,9 @@ describe("validateWorkflowDiagram", () => {
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     const graph = Result.getOrThrow(validated);
     expect(graph.events).toMatchObject([{ kind: "list", id: "list", key: "checkedBytes", leftAs: "checked" }]);
-    expect(definitionOf(graph)).toContain('"list": { kind: "list", title: "every day", key: "checkedBytes", leftAs: "checked" }');
+    expect(definitionOf(graph)).toContain(
+      '"list": { ...Workflow.EVENT_DEFAULTS, kind: "list", maybeTitle: Option.some("every day"), key: "checkedBytes", leftAs: "checked" }',
+    );
     expect(await problemsOf(listed.replace('jive:leftAs="checked"', 'jive:leftAs="gone"'))).toEqual([
       'everyDay: jive:leftAs names the end state "gone", which the workflow doesn\'t declare; it declares "checked"',
     ]);
@@ -275,9 +277,9 @@ describe("validateWorkflowDiagram", () => {
     const graph = Result.getOrThrow(validateWorkflowDiagram({ diagram, definitions }));
     const emitted = definitionOf(graph);
     expect(emitted).toContain(
-      'matchAFunction: Workflow.withOutcomeLabels(step.each({ workflow: matchAFunction, each: "functions" }), {"ended":"All checks finished"})',
+      'matchAFunction: Workflow.withOutcomeLabels(step.each({ ...Workflow.STEP_DEFAULTS, workflow: matchAFunction, each: "functions" }), {"ended":"All checks finished"})',
     );
-    expect(emitted).toContain('{ from: { step: "matchAFunction", endState: "ended" }, to: { end: "every function behaves" } }');
+    expect(emitted).toContain('{ ...Workflow.LINE_DEFAULTS, from: { step: "matchAFunction", endState: "ended" }, to: { end: "every function behaves" } }');
     expect(emitted).not.toContain("guard:");
   });
 
@@ -295,7 +297,7 @@ describe("validateWorkflowDiagram", () => {
     );
     const emitted = definitionOf(graph);
     expect(emitted).toContain(
-      '    matchAFunction: step.each({ workflow: matchAFunction, each: "functions", collect: { endState: "behaves", into: "matchedFunctions" } }),',
+      '    matchAFunction: step.each({ ...Workflow.STEP_DEFAULTS, workflow: matchAFunction, each: "functions", maybeCollect: Option.some({ endState: "behaves", into: "matchedFunctions" } as const) }),',
     );
   });
 
@@ -319,7 +321,7 @@ describe("validateWorkflowDiagram", () => {
       ...definitions,
       indexExports: new Map([
         ...definitions.indexExports,
-        ["fullByteCheck", decodeExportedValue({ kind: "code", endStates: ["checked"], inputsSettledBy, run: function* () {} })],
+        ["fullByteCheck", decodeExportedValue({ ...fixtureIndex.fullByteCheck, maybeInputsSettledBy: Option.some(inputsSettledBy) })],
       ]),
     });
     const problemsWith = async (inputsSettledBy: ReadonlyArray<string>) => {
@@ -374,7 +376,9 @@ describe("validateWorkflowDiagram", () => {
     const validated = await withTurn("dailyTurn");
     expect(Result.isSuccess(validated) ? validated.success.events : validated.failure).toMatchObject([{ kind: "timer", turn: Option.some("dailyTurn") }]);
     const emitted = Result.isSuccess(validated) ? definitionOf(validated.success) : "";
-    expect(emitted).toContain('    "timer.1.day": { kind: "timer", title: "every day", everyMs: 86400000, fields: dailyTurn },');
+    expect(emitted).toContain(
+      '    "timer.1.day": { ...Workflow.EVENT_DEFAULTS, kind: "timer", maybeTitle: Option.some("every day"), everyMs: 86400000, turnFields: Workflow.turnWith(dailyTurn) },',
+    );
     expect(emitted).toContain('import { fullByteCheck, dailyTurn } from "../index";');
   });
 
@@ -418,14 +422,23 @@ describe("validateWorkflowDiagram", () => {
       Option.some("Checks every byte of the program\nonce a day."),
     );
     const emitted = Result.isSuccess(validated) ? definitionOf(validated.success) : "";
-    expect(emitted).toContain('  description: "Checks every byte of the program\\nonce a day.",');
+    expect(emitted).toContain('  maybeDescription: Option.some("Checks every byte of the program\\nonce a day."),');
   });
 
   test("a process with no bpmn:documentation has no description, and the generated workflow names none", async () => {
     const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: FULL_BYTE_CHECK }));
     const validated = validateWorkflowDiagram({ diagram: read.diagram, definitions });
     expect(Result.isSuccess(validated) ? validated.success.description : validated.failure).toEqual(Option.none());
-    expect(Result.isSuccess(validated) ? definitionOf(validated.success) : "description").not.toContain("description");
+    expect(Result.isSuccess(validated) ? definitionOf(validated.success) : "Description").not.toContain("Description");
+  });
+
+  test("a generated workflow imports Option only where it uses it, since a package's type check refuses an unused import", async () => {
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source: FULL_BYTE_CHECK }));
+    const graph = Result.getOrThrow(validateWorkflowDiagram({ diagram: read.diagram, definitions }));
+    const importsOption = 'import { Option } from "effect";';
+    expect(definitionOf({ ...graph, title: Option.some("Check every byte") })).toContain(importsOption);
+    const untitled = { ...graph, title: Option.none(), events: graph.events.map((event) => ({ ...event, title: Option.none() })) };
+    expect(definitionOf(untitled)).not.toContain("Option");
   });
 
   test("a timer start event repeats every so many seconds, as decomp-service's Conversion check does every thirty", async () => {
@@ -440,7 +453,7 @@ describe("validateWorkflowDiagram", () => {
     const source = fullByteCheckWith(' name="every day"', "");
     const { diagram } = await Effect.runPromise(readWorkflowDiagram({ file: "full-byte-check.bpmn", source }));
     const graph = Result.getOrThrow(validateWorkflowDiagram({ diagram, definitions }));
-    expect(definitionOf(graph)).toContain('"timer.1.day": { kind: "timer", everyMs: 86400000 }');
+    expect(definitionOf(graph)).toContain('"timer.1.day": { ...Workflow.EVENT_DEFAULTS, kind: "timer", everyMs: 86400000 }');
     expect(await problemsOf(fullByteCheckWith('name="every day"', 'name="  "'))).toContainEqual(expect.stringContaining("cannot be blank"));
   });
 
@@ -668,7 +681,7 @@ describe("what a diagram leaves out, or says twice", () => {
   });
 
   test("reports a model group's problem at each step it affects, or at the process when no step uses the group", async () => {
-    const unassigned = { ...fixtureIndex, learnFromBlocked: Struct.omit(fixtureIndex.learnFromBlocked, ["modelGroup"]) };
+    const unassigned = { ...fixtureIndex, learnFromBlocked: { ...fixtureIndex.learnFromBlocked, maybeModelGroup: Option.none() } };
     expect(await problemsOf(MATCH_A_FUNCTION, { ...definitions, indexExports: exportsOf(unassigned) })).toEqual([
       "learnFromBlocked: matchAFunction › learnFromBlocked: agent step learnFromBlocked requires a declared agent model group",
     ]);
@@ -759,9 +772,9 @@ describe("a line limit", () => {
     expect(graph.lines).toContainEqual(expect.objectContaining({ from: lineOf("nothing new"), limit: Option.none() }));
     const emitted = definitionOf(graph);
     expect(emitted).toContain(
-      '    { from: { step: "learnFromBlocked", endState: "found something new" }, to: { step: "decompile" }, limit: { times: 3, giveUp: "nothing new" } },',
+      '    { ...Workflow.LINE_DEFAULTS, from: { step: "learnFromBlocked", endState: "found something new" }, to: { step: "decompile" }, maybeLimit: Option.some({ times: 3, giveUp: "nothing new" } as const) },',
     );
-    expect(emitted).toContain('    { from: { step: "learnFromBlocked", endState: "nothing new" }, to: { end: "no progress" } },');
+    expect(emitted).toContain('    { ...Workflow.LINE_DEFAULTS, from: { step: "learnFromBlocked", endState: "nothing new" }, to: { end: "no progress" } },');
   });
 
   test("names the file, the line and the flow of each problem", async () => {
