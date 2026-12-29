@@ -59,7 +59,10 @@ and settings module's file name, `match-a-function`) and `workflowName` (the exp
 
 ## What the audit needs
 
-The audit hook runs
+The audit hook first enforces the workflow-to-resource-provider boundary (0.15.0): workflow packages may depend on
+`jive-resource-provider-*` abstractions, never on `jive-connector-*`, `jive-abstract-connector`, or organization
+packages (in `package.json` or non-test `src/` imports), and non-test `src/` and `workflows/*.bpmn` must not hardcode
+connector connection IDs or org-specific bot/repository identities. It then runs
 [jive-abstract-library's audit](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings) on
 the workflow package's own code (0.9.0): the type check, the tests, the lint that bans `null` and `undefined`, and the
 format check. A package that `jive create agentic workflow` writes passes it. An older package needs:

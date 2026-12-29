@@ -263,6 +263,52 @@ describe("the other hooks", () => {
       expect(hook.calls).toEqual([]);
     });
   });
+
+  test.each([
+    {
+      name: "package.json depends on jive-connector-github",
+      change: (dir: string) => {
+        const manifestPath = join(dir, "package.json");
+        const manifest = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(readFileSync(manifestPath, "utf8"));
+        writeFileSync(manifestPath, `${Formatter.formatJson({ ...manifest, dependencies: { "jive-connector-github": "1.0.0" } }, { space: 2 })}\n`);
+      },
+      says: 'package.json:dependencies["jive-connector-github"] [manifest-dependency]',
+    },
+    {
+      name: "src/ imports jive-connector-github",
+      change: (dir: string) => writeFileSync(join(dir, "src/bad-import.ts"), 'import { github } from "jive-connector-github";\nexport const x = github;\n'),
+      says: 'src/bad-import.ts:1 [source-import]: forbidden connector package import "jive-connector-github"',
+    },
+    {
+      name: "src/ hardcodes a connector connection ID",
+      change: (dir: string) => writeFileSync(join(dir, "src/bad-conn.ts"), 'export const conn = "github:jd7abc123def456";\n'),
+      says: 'src/bad-conn.ts:1 [hardcoded-connection-id]: hardcoded connector connection ID "github:jd7abc123def456"',
+    },
+    {
+      name: "src/ hardcodes an org-specific bot login",
+      change: (dir: string) => writeFileSync(join(dir, "src/bad-bot.ts"), 'export const authors = ["renovate[bot]", "jive-sh[bot]"];\n'),
+      says: 'src/bad-bot.ts:1 [hardcoded-org-identity]: hardcoded org-specific bot identity "jive-sh[bot]"',
+    },
+  ])("audit fails before running jive-abstract-library when $name", async ({ change, says }) => {
+    await withHook({ args: ["cicd", "audit"], library: "printf '{\"ok\":true}'", path: {}, env: noEnv, change }, (hook) => {
+      expect(hook.exitCode).toBe(1);
+      expect(hook.stdout).toBe("");
+      expect(hook.stderr).toContain(says);
+      expect(hook.stderr).toContain("Workflow packages must depend on `jive-resource-provider-*` abstractions");
+      expect(hook.calls).toEqual([]);
+    });
+  });
+
+  test("audit ignores fixture identities inside *.test.ts files", async () => {
+    const addTestFixture = (dir: string) =>
+      writeFileSync(
+        join(dir, "src/fixture.test.ts"),
+        'export const fixture = { bot: "jive-sh[bot]", clanker: "clanker-jive[bot]", conn: "github:jd7abc123def456" };\n',
+      );
+    await withHook({ args: ["cicd", "audit"], library: 'printf \'{"from":"the library"}\'', path: {}, env: noEnv, change: addTestFixture }, (hook) => {
+      expect(hook).toMatchObject({ exitCode: 0, stdout: '{"from":"the library"}', calls: ["jive-library cicd audit in <package>"] });
+    });
+  });
 });
 
 const decodeBuildPlan = Schema.decodeUnknownSync(Schema.fromJsonString(BuildPlan), { onExcessProperty: "error" });

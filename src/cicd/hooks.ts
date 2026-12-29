@@ -17,6 +17,7 @@ import { compileWorkflowPackage, writeGeneratedFiles } from "../compile-workflow
 import { formatDiagnostic } from "../diagnostic";
 import { PACKAGE_WORKFLOW_NAMES_MODULE, PACKAGE_WORKFLOWS_MODULE } from "../emit-package-workflows";
 import { ModuleLoaderLive } from "../module-loader/impl";
+import { auditWorkflowBoundary, formatBoundaryAuditFailure } from "../workflow-boundary-audit";
 
 /**
  * The hooks of a workflow package. Its deploy only publishes a library, which an organization installs its workflows from, so
@@ -118,6 +119,18 @@ function* exportWorkflowsStep() {
   );
 }
 
+function* boundaryAuditStep() {
+  const packageRoot = yield* packageRootDir;
+  const violations = yield* pipe(
+    auditWorkflowBoundary({ packageRoot }),
+    Effect.provide(BunPath.layer),
+    Effect.mapError((error) => `the workflow package boundary audit couldn't run: ${error.message}`),
+  );
+  if (violations.length > 0) {
+    return yield* Effect.fail(formatBoundaryAuditFailure(violations));
+  }
+}
+
 const delegatingHook = (hook: LibraryHook, description: string) =>
   makeCicdCommand(hook, description, function* () {
     yield* runLibraryHook(hook);
@@ -146,7 +159,14 @@ export const cicd = {
       yield* exportWorkflowsStep();
     },
   ),
-  audit: delegatingHook("audit", "type-check, test, lint and format-check the package's code, as jive-abstract-library does"),
+  audit: makeCicdCommand(
+    "audit",
+    "enforce the workflow-to-resource-provider boundary, then type-check, test, lint and format-check the package's code, as jive-abstract-library does",
+    function* () {
+      yield* boundaryAuditStep();
+      yield* runLibraryHook("audit");
+    },
+  ),
   "deploy-plan": makeCicdCommand(
     "deploy-plan",
     "validate package.json, then print the unified deploy plan (or legacy per-environment deploy decision when JIVE_DEPLOY_ENVIRONMENT is set), as jive-abstract-library decides it",

@@ -10,3 +10,15 @@ export { ModuleLoaderLive } from "./module-loader/impl";
 export { type IModuleLoader, ModuleLoader, ModuleNotLoadable } from "./module-loader/interface";
 export { EACH_STEP_END_STATE, type WorkflowGraph } from "./workflow-graph/graph";
 export { validateWorkflowDiagram } from "./workflow-graph/validate-workflow-diagram";
+export {
+  auditBpmnFile,
+  auditManifestDependencies,
+  auditSourceFile,
+  auditWorkflowBoundary,
+  classifyForbiddenPackage,
+  formatBoundaryAuditFailure,
+  formatBoundaryViolation,
+  WORKFLOW_BOUNDARY_RULE,
+  type BoundaryRuleId,
+  type BoundaryViolation,
+} from "./workflow-boundary-audit";
