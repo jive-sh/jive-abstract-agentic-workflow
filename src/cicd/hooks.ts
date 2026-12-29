@@ -1,9 +1,12 @@
 import { BunFileSystem, BunPath } from "@effect/platform-bun";
-import { Effect, FileSystem, Formatter, Layer, Option, Path, pipe, Schema, String as Str } from "effect";
+import { Effect, FileSystem, Formatter, Layer, Option, Path, pipe, Record, Schema, String as Str } from "effect";
 import {
+  currentEnvironment,
+  loadPackageJson,
   makeCicdCommandFactory,
   OSPlatform,
   OSPlatformImpl,
+  PackageJsonSchema,
   packageRootDir,
   runLibraryHook,
   SPAWN_PROCESS_DEFAULTS,
@@ -23,6 +26,8 @@ import { ModuleLoaderLive } from "../module-loader/impl";
  */
 
 const BUILT_PACKAGE_JSON = "dist/base/package.json";
+const BUILD_TARGET_ENV_VAR_NAME = "JIVE_BUILD_TARGET";
+const CROSS_COMPILE_ONLY_TARGETS = ["darwin-arm64", "darwin-x64", "linux-arm64", "windows-x64"] as const;
 /** The subpath an organization imports a package's workflows from. */
 export const WORKFLOWS_EXPORT = "./workflows";
 /** The subpath an organization's `convex.config.ts` imports the package's workflow names from, a module that imports nothing. */
@@ -30,6 +35,16 @@ export const WORKFLOW_NAMES_EXPORT = "./workflow-names";
 
 const hookLayer = pipe(OSPlatformImpl.Layer, Layer.provideMerge(BunFileSystem.layer));
 const { makeCicdCommand } = makeCicdCommandFactory(hookLayer, { abstraction: PACKAGE_NAME });
+
+function isCrossCompileOnlyTarget(target: string): boolean {
+  const trimmed = target.trim();
+  return CROSS_COMPILE_ONLY_TARGETS.some((candidate) => candidate === trimmed);
+}
+
+/** Validates package.json against jive-abstract-library's schema before planning. */
+function* loadManifest() {
+  return yield* loadPackageJson(PackageJsonSchema);
+}
 
 /** The exit code `git config --get` documents for a key that isn't set, as in a package without a git remote. */
 const GIT_CONFIG_NOT_SET = 1;
@@ -74,6 +89,17 @@ const BuiltPackageJson = Schema.fromJsonString(
 
 /** Adds the package's workflows and their names to the built package's exports, beside the `.` entry jive-abstract-library wrote. */
 function* exportWorkflowsStep() {
+  const maybeCrossCompileTarget = pipe(
+    Record.get(currentEnvironment(), BUILD_TARGET_ENV_VAR_NAME),
+    Option.map((target) => target.trim()),
+    Option.filter(isCrossCompileOnlyTarget),
+  );
+  if (Option.isSome(maybeCrossCompileTarget)) {
+    yield* Effect.logInfo(
+      `Skipping workflow export step for cross-compile target ${maybeCrossCompileTarget.value} (dist/base/ is built on base and linux-x64 targets)`,
+    );
+    return;
+  }
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* pipe(Path.Path, Effect.provide(BunPath.layer));
   const builtPath = path.join(yield* packageRootDir, BUILT_PACKAGE_JSON);
@@ -97,9 +123,20 @@ const delegatingHook = (hook: LibraryHook, description: string) =>
     yield* runLibraryHook(hook);
   });
 
-/** The six hooks Jive's reusable pipeline calls, by the names `CICD_API.md` gives them. */
+/** The hooks Jive's reusable pipeline calls, by the names `CICD_API.md` gives them. */
 export const cicd = {
-  "get-config": delegatingHook("get-config", "print the validated jive config, as jive-abstract-library does"),
+  "build-plan": makeCicdCommand("build-plan", "validate package.json, then print the CI/CD build plan as jive-abstract-library does", function* () {
+    yield* loadManifest();
+    yield* runLibraryHook("build-plan");
+  }),
+  "get-config": makeCicdCommand(
+    "get-config",
+    "legacy fallback: validate package.json, then print the validated jive config as jive-abstract-library does",
+    function* () {
+      yield* loadManifest();
+      yield* runLibraryHook("get-config");
+    },
+  ),
   build: makeCicdCommand(
     "build",
     "compile workflows/*.bpmn into src/generated/, build the library with jive-abstract-library, then export the workflows as <package>/workflows and their names as <package>/workflow-names",
@@ -110,7 +147,14 @@ export const cicd = {
     },
   ),
   audit: delegatingHook("audit", "type-check, test, lint and format-check the package's code, as jive-abstract-library does"),
-  "deploy-plan": delegatingHook("deploy-plan", "print whether this environment has a version to publish, as jive-abstract-library decides it"),
+  "deploy-plan": makeCicdCommand(
+    "deploy-plan",
+    "validate package.json, then print the unified deploy plan (or legacy per-environment deploy decision when JIVE_DEPLOY_ENVIRONMENT is set), as jive-abstract-library decides it",
+    function* () {
+      yield* loadManifest();
+      yield* runLibraryHook("deploy-plan");
+    },
+  ),
   "upload-artifacts": delegatingHook("upload-artifacts", "jive-abstract-library's upload-artifacts"),
   deploy: delegatingHook("deploy", "publish the workflow package as a library"),
 };

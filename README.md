@@ -35,11 +35,19 @@ src/generated/workflows.ts           written by the compiler: every workflow of 
 src/generated/workflow-names.ts      written by the compiler: each of those workflows' names, in the same order, importing nothing
 ```
 
-Its six `jive:cicd:*` scripts run this package's CLI, `jive-agentic-workflow cicd <hook>`. Each hook is
-jive-abstract-library's, and the build adds two steps around it: compiling `workflows/*.bpmn` into `src/generated/`
-first, and then exporting `src/generated/workflows.ts` from the built package as `<package>/workflows` and
-`src/generated/workflow-names.ts` as `<package>/workflow-names` (0.5.0). A package built before 0.5.0 has no
-`<package>/workflow-names`, and jive-abstract-organization's Add workflow (0.23.0) refuses it until it is rebuilt.
+Its six plan-driven `jive:cicd:*` scripts (`jive:cicd:build:plan`, `jive:cicd:build`, `jive:cicd:audit`,
+`jive:cicd:deploy:plan`, `jive:cicd:upload-artifacts`, `jive:cicd:deploy`) run this package's CLI,
+`jive-agentic-workflow cicd <hook>` (for example, `"jive:cicd:build:plan": "jive-agentic-workflow cicd build-plan"`).
+Migrated workflow packages omit `jive.cicd` and `jive:cicd:get-config` from `package.json`;
+`jive-agentic-workflow cicd get-config` remains available during transition for unmigrated packages. `build-plan`
+validates `package.json` and delegates to `jive-library cicd build-plan` to emit a `BuildPlan`. `deploy-plan` validates
+`package.json` and delegates to `jive-library cicd deploy-plan`, emitting a `UnifiedDeployPlan` in plan mode or the
+legacy per-environment `DeployPlan` when `JIVE_DEPLOY_ENVIRONMENT` is set. The build adds two steps around
+jive-abstract-library's build: compiling `workflows/*.bpmn` into `src/generated/` first, and then exporting
+`src/generated/workflows.ts` from the built package as `<package>/workflows` and `src/generated/workflow-names.ts` as
+`<package>/workflow-names` (0.5.0), skipping the `dist/base/package.json` export step on cross-compile-only
+`JIVE_BUILD_TARGET` legs (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `windows-x64`). A package built before 0.5.0 has
+no `<package>/workflow-names`, and jive-abstract-organization's Add workflow (0.23.0) refuses it until it is rebuilt.
 Every generated definition carries the package's name and version from its manifest, and its GitHub repository, so an
 organization can record its source at registration. The repository is the one the manifest's `repository` names or,
 when it names none, the git remote the build runs in (0.5.0). A package without a git remote names none, and a remote
