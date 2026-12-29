@@ -9,6 +9,7 @@ import {
   SPAWN_PROCESS_DEFAULTS,
   type LibraryHook,
 } from "jive-abstract-library";
+import { name as PACKAGE_NAME } from "../../package.json";
 import { compileWorkflowPackage, writeGeneratedFiles } from "../compile-workflow-package";
 import { formatDiagnostic } from "../diagnostic";
 import { PACKAGE_WORKFLOW_NAMES_MODULE, PACKAGE_WORKFLOWS_MODULE } from "../emit-package-workflows";
@@ -28,7 +29,7 @@ export const WORKFLOWS_EXPORT = "./workflows";
 export const WORKFLOW_NAMES_EXPORT = "./workflow-names";
 
 const hookLayer = pipe(OSPlatformImpl.Layer, Layer.provideMerge(BunFileSystem.layer));
-const { makeCicdCommand } = makeCicdCommandFactory(hookLayer);
+const { makeCicdCommand } = makeCicdCommandFactory(hookLayer, { abstraction: PACKAGE_NAME });
 
 /** The exit code `git config --get` documents for a key that isn't set, as in a package without a git remote. */
 const GIT_CONFIG_NOT_SET = 1;
