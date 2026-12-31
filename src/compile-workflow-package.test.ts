@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { activityOfGraph, Workflow } from "@jive-sh/workflow-platform";
 import { describe, expect, test } from "bun:test";
-import { Array as Arr, Effect, Layer, Option, Result, Schema } from "effect";
+import { Array as Arr, Effect, Layer, Option, Record, Result, Schema } from "effect";
 import { currentEnvironment } from "jive-abstract-library";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,8 +33,8 @@ const generated = async (path: string) => contentsOf(await compileFixture(), pat
 const formatted = async ({ path, contents }: GeneratedFile): Promise<string> => {
   const library = join(import.meta.dir, "../node_modules/jive-abstract-library");
   const args = [`--config=${join(library, "bunfig.toml")}`, "fmt", "--no-script", "--no-config", "--no-editorconfig", `--stdin-filepath=${path}`];
-  const format = Bun.spawn([join(library, "bin/jive-library"), ...args], {
-    env: { ...currentEnvironment(), BUN_BE_BUN: "1" },
+  const format = Bun.spawn([process.execPath, ...args], {
+    env: Record.remove(currentEnvironment(), "BUN_OPTIONS"),
     stdin: new Blob([contents]),
     stdout: "pipe",
     stderr: "inherit",
