@@ -42,30 +42,36 @@ Migrated workflow packages omit `jive.cicd` and `jive:cicd:get-config` from `pac
 `jive-agentic-workflow cicd get-config` remains available during transition for unmigrated packages. `build-plan`
 validates `package.json` and delegates to `jive-library cicd build-plan` to emit a `BuildPlan`. `deploy-plan` validates
 `package.json` and delegates to `jive-library cicd deploy-plan`, emitting a `UnifiedDeployPlan` in plan mode or the
-legacy per-environment `DeployPlan` when `JIVE_DEPLOY_ENVIRONMENT` is set. The build adds two steps around
-jive-abstract-library's build: compiling `workflows/*.bpmn` into `src/generated/` first, and then exporting
+legacy per-environment `DeployPlan` when `JIVE_DEPLOY_ENVIRONMENT` is set. The build validates `package.json` and
+writes `package.schema.json` via `jive-abstract-library`'s `buildPackageManifest` on non-platform legs, compiles
+`workflows/*.bpmn` into `src/generated/`, runs jive-abstract-library's build, and then exports
 `src/generated/workflows.ts` from the built package as `<package>/workflows` and `src/generated/workflow-names.ts` as
-`<package>/workflow-names` (0.5.0), skipping the `dist/base/package.json` export step on cross-compile-only
-`JIVE_BUILD_TARGET` legs (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `windows-x64`). A package built before 0.5.0 has
+`<package>/workflow-names` (0.5.0), skipping `package.schema.json` and the `dist/base/package.json` export step on
+platform-only `JIVE_BUILD_TARGET` legs (`isPlatformTarget`: `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`,
+`windows-x64`). A package built before 0.5.0 has
 no `<package>/workflow-names`, and jive-abstract-organization's Add workflow (0.23.0) refuses it until it is rebuilt.
 Every generated definition carries the package's name and version from its manifest, and its GitHub repository, so an
 organization can record its source at registration. The repository is the one the manifest's `repository` names or,
 when it names none, the git remote the build runs in (0.5.0). A package without a git remote names none, and a remote
 git can't read fails the build (0.9.0). jive-abstract-library refuses `repository` in a source
 manifest and publishes it from that same remote, so a package built before 0.5.0 carries no repository.
-`jive-agentic-workflow compile` runs the first step alone. `jive create agentic workflow` renders the sample package at
-`src/template/` and asks for three names: `packageName` (`jive-agentic-workflow-<name>`), `workflowFileName` (the diagram's
-and settings module's file name, `match-a-function`) and `workflowName` (the export, `matchAFunction`).
+`jive-agentic-workflow compile` runs the diagram compilation step alone, and `jive-agentic-workflow dev` watches the
+package and keeps `package.schema.json` up to date while editing. `jive create agentic workflow` renders the sample
+package at `src/template/` and asks for three names: `packageName` (`jive-agentic-workflow-<name>`), `workflowFileName`
+(the diagram's and settings module's file name, `match-a-function`) and `workflowName` (the export, `matchAFunction`).
 
 ## What the audit needs
 
-The audit hook first enforces the workflow-to-resource-provider boundary (0.15.0): workflow packages may depend on
+The audit hook is built with `jive-abstract-library`'s `defineAuditCommand` (supporting `--all` / `JIVE_AUDIT_FULL=1`).
+It first validates `package.json` (including exact `"$schema": "./package.schema.json"`) and verifies `package.schema.json`
+is present and up to date via `auditPackageManifest`. It then runs
+[jive-abstract-library's audit](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings) on
+the workflow package's own code (the type check, affected tests, the lint that bans `null` and `undefined`, and the
+format check) alongside the `boundaryAuditPhase` `AuditPhase` (0.15.0): workflow packages may depend on
 `jive-resource-provider-*` abstractions, never on `jive-connector-*`, `jive-abstract-connector`, or organization
 packages (in `package.json` or non-test `src/` imports), and non-test `src/` and `workflows/*.bpmn` must not hardcode
-connector connection IDs or org-specific bot/repository identities. It then runs
-[jive-abstract-library's audit](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings) on
-the workflow package's own code (0.9.0): the type check, the tests, the lint that bans `null` and `undefined`, and the
-format check. A package that `jive create agentic workflow` writes passes it. An older package needs:
+connector connection IDs or org-specific bot/repository identities. A package that `jive create agentic workflow` writes
+passes it. An older package needs:
 
 - `"jive:cicd:audit": "jive-agentic-workflow cicd audit"` in its `package.json`. The template before 0.9.0 wrote
   `tsc --noEmit -p tsconfig.json && bun test src` there, which runs none of the new checks. A check of the package's own goes

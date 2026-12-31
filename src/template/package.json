@@ -12,7 +12,8 @@
     "jive:cicd:deploy:plan": "jive-agentic-workflow cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-agentic-workflow cicd upload-artifacts",
     "jive:cicd:deploy": "jive-agentic-workflow cicd deploy",
-    "compile": "jive-agentic-workflow compile"
+    "compile": "jive-agentic-workflow compile",
+    "dev": "jive-agentic-workflow dev"
   },
   "publishConfig": {
     "access": "public",
@@ -20,7 +21,6 @@
   },
   "jive": {
     "library": {
-      "daemons": [],
       "copy": ["README.md"]
     }
   },

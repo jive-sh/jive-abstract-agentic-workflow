@@ -1,6 +1,15 @@
+import { BunFileSystem } from "@effect/platform-bun";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { Formatter, Option, Record, Schema } from "effect";
-import { BuildPlan, currentEnvironment, DeployPlan, UnifiedDeployPlan } from "jive-abstract-library";
+import { Effect, Formatter, Option, Record, Schema } from "effect";
+import {
+  BuildPlan,
+  currentEnvironment,
+  DeployPlan,
+  listCopyablePaths,
+  makePackageJsonSchema,
+  UnifiedDeployPlan,
+  writePackageSchema,
+} from "jive-abstract-library";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -58,16 +67,26 @@ interface HookRun {
   readonly read: (path: string) => string;
 }
 
+const seedPackageSchema = async (packageDir: string): Promise<void> => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const copyablePaths = yield* listCopyablePaths({ rootDir: packageDir, extraReservedPaths: [] });
+      yield* writePackageSchema({ rootDir: packageDir, schema: makePackageJsonSchema({ copyablePaths }) });
+    }).pipe(Effect.provide(BunFileSystem.layer)),
+  );
+};
+
 /**
  * One hook against fakes, whose bodies are shell code: `library` stands in for the installed jive-abstract-library's command,
  * and `path` holds the only commands on PATH. Each call of one is recorded in order, with its folder.
  */
-const withHook = async (
+const runHookIn = async (
   input: {
     readonly args: ReadonlyArray<string>;
     readonly library: string;
     readonly path: Readonly<Record<string, string>>;
     readonly env: Readonly<Record<string, string>>;
+    readonly seedSchema: boolean;
     readonly change: (packageDir: string) => void;
   },
   check: (hook: HookRun) => void,
@@ -80,6 +99,7 @@ const withHook = async (
     const { packageDir, cli, libraryDir } = installTemplate(root);
     for (const path of ["package.json", "dist"]) cpSync(join(INSTALLED, LIBRARY, path), join(libraryDir, path), { recursive: true });
     mkdirSync(join(libraryDir, "bin"));
+    if (input.seedSchema) await seedPackageSchema(packageDir);
     input.change(packageDir);
     mkdirSync(bin);
     writeFileSync(callsFile, "");
@@ -107,6 +127,28 @@ const withHook = async (
   }
 };
 
+const withHook = (
+  input: {
+    readonly args: ReadonlyArray<string>;
+    readonly library: string;
+    readonly path: Readonly<Record<string, string>>;
+    readonly env: Readonly<Record<string, string>>;
+    readonly change: (packageDir: string) => void;
+  },
+  check: (hook: HookRun) => void,
+) => runHookIn({ ...input, seedSchema: false }, check);
+
+const withAuditedHook = (
+  input: {
+    readonly args: ReadonlyArray<string>;
+    readonly library: string;
+    readonly path: Readonly<Record<string, string>>;
+    readonly env: Readonly<Record<string, string>>;
+    readonly change: (packageDir: string) => void;
+  },
+  check: (hook: HookRun) => void,
+) => runHookIn({ ...input, seedSchema: true }, check);
+
 const unchanged = () => {};
 const noEnv: Readonly<Record<string, string>> = {};
 const packageLine = (repository: string) => `  maybePackage: Option.some({"name":"jive-agentic-workflow-sample","version":"0.1.0"${repository}}),`;
@@ -119,6 +161,7 @@ describe("the build hook", () => {
       expect(hook.calls).toEqual(["git config --get remote.origin.url in <package>", "jive-library cicd build in <package>"]);
       expect(hook.read("src/generated/sampleWorkflow.ts")).toContain(packageLine(',"repository":"https://github.com/acme/acme-workflows"'));
       expect(hook.read("src/generated/workflow-names.ts")).toContain('export const workflowNames = ["sampleWorkflow"] as const;');
+      expect(hook.read("package.schema.json")).toContain('"$schema"');
       // Exact: this text is published.
       expect(hook.read("dist/base/package.json")).toBe(`{
   "exports": {
@@ -141,16 +184,13 @@ describe("the build hook", () => {
     });
   });
 
-  test("skips editing dist/base/package.json on cross-compile-only JIVE_BUILD_TARGET legs", async () => {
-    await withHook(
-      { args: ["cicd", "build"], library: "exit 0", path: { git: REMOTE }, env: { JIVE_BUILD_TARGET: "darwin-arm64" }, change: unchanged },
-      (hook) => {
-        expect({ exitCode: hook.exitCode, stderr: hook.exitCode === 0 ? "" : hook.stderr }).toEqual({ exitCode: 0, stderr: "" });
-        expect(hook.stdout).toBe("");
-        expect(hook.calls).toEqual(["git config --get remote.origin.url in <package>", "jive-library cicd build in <package>"]);
-        expect(hook.stderr).toContain("Skipping workflow export step for cross-compile target darwin-arm64");
-      },
-    );
+  test.each(["darwin-arm64", "linux-x64", "windows-x64"])("skips editing dist/base/package.json on platform JIVE_BUILD_TARGET=%s", async (target) => {
+    await withHook({ args: ["cicd", "build"], library: "exit 0", path: { git: REMOTE }, env: { JIVE_BUILD_TARGET: target }, change: unchanged }, (hook) => {
+      expect({ exitCode: hook.exitCode, stderr: hook.exitCode === 0 ? "" : hook.stderr }).toEqual({ exitCode: 0, stderr: "" });
+      expect(hook.stdout).toBe("");
+      expect(hook.calls).toEqual(["git config --get remote.origin.url in <package>", "jive-library cicd build in <package>"]);
+      expect(hook.stderr).toContain(`Skipping workflow export step for platform target ${target}`);
+    });
   });
 
   test("stops before jive-abstract-library when a diagram doesn't match the code, writing no files", async () => {
@@ -173,22 +213,25 @@ describe("the build hook", () => {
       name: "has no diagrams folder",
       change: (dir: string) => rmSync(join(dir, "workflows"), { recursive: true }),
       says: "✗ the workflow diagrams can't be read: ",
+      calls: ["git config --get remote.origin.url in <package>"],
     },
     {
       name: "has a manifest without a version",
       change: (dir: string) => writeFileSync(join(dir, "package.json"), '{"name":"x"}'),
-      says: '✗ the workflow diagrams can\'t be read: Missing key\n  at ["version"]',
+      says: "✗ package.json does not match the abstract's schema:",
+      calls: [],
     },
     {
       name: "has an index that throws",
       change: (dir: string) => writeFileSync(join(dir, "src/index.ts"), 'throw new Error("broken module");'),
       says: "./src/index.ts:1 (src/index.ts): the package's steps can't be loaded: broken module",
+      calls: ["git config --get remote.origin.url in <package>"],
     },
-  ])("fails naming the problem when the package $name", async ({ change, says }) => {
+  ])("fails naming the problem when the package $name", async ({ change, says, calls }) => {
     await withHook({ args: ["cicd", "build"], library: BUILDS, path: { git: REMOTE }, env: noEnv, change }, (hook) => {
       expect(hook.exitCode).toBe(1);
       expect(hook.stderr).toContain(says);
-      expect(hook.calls).toEqual(["git config --get remote.origin.url in <package>"]);
+      expect(hook.calls).toEqual(calls);
     });
   });
 
@@ -241,7 +284,7 @@ describe("the repository a compiled definition names", () => {
 });
 
 describe("the other hooks", () => {
-  test.each(["build-plan", "get-config", "audit", "deploy-plan", "upload-artifacts", "deploy"])(
+  test.each(["build-plan", "get-config", "deploy-plan", "upload-artifacts", "deploy"])(
     "%s is that of the jive-abstract-library installed with this package, with its output and exit code",
     async (name) => {
       await withHook({ args: ["cicd", name], library: 'printf \'{"from":"the library"}\'', path: {}, env: noEnv, change: unchanged }, (hook) => {
@@ -254,7 +297,7 @@ describe("the other hooks", () => {
     },
   );
 
-  test.each(["build-plan", "get-config", "deploy-plan"])("%s validates package.json before running jive-abstract-library", async (name) => {
+  test.each(["build-plan", "get-config", "audit", "deploy-plan"])("%s validates package.json before running jive-abstract-library", async (name) => {
     const invalidManifest = (dir: string) => writeFileSync(join(dir, "package.json"), '{"name":"broken","version":"0.1.0"}');
     await withHook({ args: ["cicd", name], library: "printf '{\"ok\":true}'", path: {}, env: noEnv, change: invalidManifest }, (hook) => {
       expect(hook.exitCode).toBe(1);
@@ -262,6 +305,48 @@ describe("the other hooks", () => {
       expect(hook.stderr).toContain("✗ package.json does not match the abstract's schema:");
       expect(hook.calls).toEqual([]);
     });
+  });
+
+  test("audit delegates to jive-abstract-library once package.schema.json is present, propagating output, exit code, and --all", async () => {
+    await withAuditedHook({ args: ["cicd", "audit"], library: 'printf \'{"from":"the library"}\'', path: {}, env: noEnv, change: unchanged }, (hook) => {
+      expect(hook).toMatchObject({ exitCode: 0, stdout: '{"from":"the library"}', calls: ["jive-library cicd audit in <package>"] });
+    });
+    await withAuditedHook({ args: ["cicd", "audit"], library: "exit 7", path: {}, env: noEnv, change: unchanged }, (hook) => {
+      expect(hook.exitCode).toBe(1);
+      expect(hook.stderr).toContain("✗ jive-library cicd audit exited 7");
+    });
+    await withAuditedHook(
+      { args: ["cicd", "audit", "--all"], library: 'printf "JIVE_AUDIT_FULL=%s\\n" "$JIVE_AUDIT_FULL" >&2', path: {}, env: noEnv, change: unchanged },
+      (hook) => {
+        expect(hook.exitCode).toBe(0);
+        expect(hook.stderr).toContain("JIVE_AUDIT_FULL=1");
+      },
+    );
+  });
+
+  test("audit fails before running jive-abstract-library when package.schema.json is missing or stale", async () => {
+    await withHook({ args: ["cicd", "audit"], library: "printf '{\"ok\":true}'", path: {}, env: noEnv, change: unchanged }, (hook) => {
+      expect(hook.exitCode).toBe(1);
+      expect(hook.stdout).toBe("");
+      expect(hook.stderr).toContain("package.schema.json is missing");
+      expect(hook.calls).toEqual([]);
+    });
+
+    await withAuditedHook(
+      {
+        args: ["cicd", "audit"],
+        library: "printf '{\"ok\":true}'",
+        path: {},
+        env: noEnv,
+        change: (dir) => writeFileSync(join(dir, "package.schema.json"), "{}\n"),
+      },
+      (hook) => {
+        expect(hook.exitCode).toBe(1);
+        expect(hook.stdout).toBe("");
+        expect(hook.stderr).toContain("package.schema.json is out of date");
+        expect(hook.calls).toEqual([]);
+      },
+    );
   });
 
   test.each([
@@ -289,13 +374,12 @@ describe("the other hooks", () => {
       change: (dir: string) => writeFileSync(join(dir, "src/bad-bot.ts"), 'export const authors = ["renovate[bot]", "jive-sh[bot]"];\n'),
       says: 'src/bad-bot.ts:1 [hardcoded-org-identity]: hardcoded org-specific bot identity "jive-sh[bot]"',
     },
-  ])("audit fails before running jive-abstract-library when $name", async ({ change, says }) => {
-    await withHook({ args: ["cicd", "audit"], library: "printf '{\"ok\":true}'", path: {}, env: noEnv, change }, (hook) => {
+  ])("audit reports boundary violation when $name", async ({ change, says }) => {
+    await withAuditedHook({ args: ["cicd", "audit"], library: "printf '{\"ok\":true}'", path: {}, env: noEnv, change }, (hook) => {
       expect(hook.exitCode).toBe(1);
-      expect(hook.stdout).toBe("");
       expect(hook.stderr).toContain(says);
       expect(hook.stderr).toContain("Workflow packages must depend on `jive-resource-provider-*` abstractions");
-      expect(hook.calls).toEqual([]);
+      expect(hook.calls).toEqual(["jive-library cicd audit in <package>"]);
     });
   });
 
@@ -305,7 +389,7 @@ describe("the other hooks", () => {
         join(dir, "src/fixture.test.ts"),
         'export const fixture = { bot: "jive-sh[bot]", clanker: "clanker-jive[bot]", conn: "github:jd7abc123def456" };\n',
       );
-    await withHook({ args: ["cicd", "audit"], library: 'printf \'{"from":"the library"}\'', path: {}, env: noEnv, change: addTestFixture }, (hook) => {
+    await withAuditedHook({ args: ["cicd", "audit"], library: 'printf \'{"from":"the library"}\'', path: {}, env: noEnv, change: addTestFixture }, (hook) => {
       expect(hook).toMatchObject({ exitCode: 0, stdout: '{"from":"the library"}', calls: ["jive-library cicd audit in <package>"] });
     });
   });
@@ -505,7 +589,7 @@ describe("build-plan, unified deploy-plan and legacy fallback against jive-abstr
       expect({ exitCode: result.exitCode, stderr: result.exitCode === 0 ? "" : result.stderr }).toEqual({ exitCode: 0, stderr: "" });
       expect(JSON.parse(result.stdout.trim())).toEqual({
         cicd: LEGACY_CICD,
-        library: { daemons: [], copy: ["README.md"] },
+        library: { copy: ["README.md"] },
       });
     });
 
@@ -544,6 +628,7 @@ describe("the audit of a package made from the template", () => {
     expect((await run({ command: ["git", "init", "--quiet", "."], cwd: packageDir, env })).exitCode).toBe(0);
     const { exitCode, stderr } = await hook("compile");
     expect({ exitCode, stderr: exitCode === 0 ? "" : stderr }).toEqual({ exitCode: 0, stderr: "" });
+    await seedPackageSchema(packageDir);
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 

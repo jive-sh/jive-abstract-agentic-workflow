@@ -8,15 +8,16 @@
   "dependencies": {
     "@effect/platform-bun": "^4.1.7",
     "bpmn-moddle": "10.3.1",
-    "jive-abstract-library": "0.32.0"
+    "jive-abstract-library": "0.35.0"
   },
   "scripts": {
     "jive:cicd:build:plan": "jive-abstraction cicd build-plan",
     "jive:cicd:build": "jive-abstraction cicd build",
-    "jive:cicd:audit": "jive-library cicd audit",
+    "jive:cicd:audit": "jive-abstraction cicd audit",
     "jive:cicd:deploy:plan": "jive-abstraction cicd deploy-plan",
     "jive:cicd:upload-artifacts": "jive-abstraction cicd upload-artifacts",
     "jive:cicd:deploy": "jive-abstraction cicd deploy",
+    "dev": "jive-abstraction dev",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test src"
   },
@@ -26,7 +27,6 @@
   },
   "jive": {
     "library": {
-      "daemons": [],
       "copy": ["README.md", "tsconfig.json"]
     },
     "abstract": {
@@ -47,7 +47,7 @@
     "@types/bun": "^1.4.5",
     "convex": "^1.51.1",
     "effect": "4.1.7",
-    "jive-abstract-abstraction": "0.11.0",
+    "jive-abstract-abstraction": "0.12.0",
     "jive-abstract-agentic-workflow": "file:.",
     "typescript": "^5.9.3"
   }
