@@ -489,7 +489,6 @@ describe("build-plan, unified deploy-plan and legacy fallback against jive-abstr
       expect(plan).toEqual({
         tasks: [{ id: "base", runsOn: "ubuntu-latest", requiredSecrets: [] }],
         ordering: "parallel",
-        assemble: { runsOn: "ubuntu-latest", requiredSecrets: [] },
       });
     });
   });
@@ -606,7 +605,6 @@ describe("build-plan, unified deploy-plan and legacy fallback against jive-abstr
         JSON.stringify({
           tasks: [{ id: "base", runsOn: "ubuntu-latest", requiredSecrets: [] }],
           ordering: "parallel",
-          assemble: { runsOn: "ubuntu-latest", requiredSecrets: [] },
           extra: true,
         }),
       ),
