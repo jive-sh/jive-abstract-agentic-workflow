@@ -168,7 +168,7 @@ describe("readWorkflowDiagram", () => {
     {
       name: "a second element with the same id",
       source: processOf('<bpmn:task id="t" />\n<bpmn:task id="t" />'),
-      says: ["d.bpmn:6 (bpmn:definitions): unparsable content <bpmn:task> detected"],
+      says: ["d.bpmn:6 (t): another element already has the id t; each element's id is its own"],
     },
     {
       name: "an encoding the reader doesn't decode",
