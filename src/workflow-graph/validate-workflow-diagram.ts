@@ -13,6 +13,7 @@ import {
   type WorkflowLine,
   type WorkflowStep,
 } from "./graph";
+import { eventIdProblem, taskEventIdOf } from "./task-event-id";
 
 type Node<Tag extends DiagramNode["_tag"]> = Extract<DiagramNode, { _tag: Tag }>;
 type WorkflowSettings = Extract<ExportedValue, { _tag: "WorkflowSettings" }>;
@@ -290,6 +291,9 @@ export const validateWorkflowDiagram = (input: {
     stepsByExport.set(exportName, resolved);
   };
 
+  /** How many start events are task events, which decides the id each one's event takes (`taskEventIdOf`). */
+  const taskStartEvents = diagram.nodes.filter((node) => node._tag === "StartEvent" && Option.contains(node.kind, "task")).length;
+
   const resolveEvent = (node: Node<"StartEvent">): Option.Option<WorkflowEvent> => {
     const maybeTitle = node.name;
     if (Option.isSome(maybeTitle) && !maybeTitle.value.trim()) report(node, `${workflowName}: a start event's name cannot be blank`);
@@ -350,7 +354,13 @@ export const validateWorkflowDiagram = (input: {
           report(node, `${schemaExport} isn't the task schema of this workflow, whose settings name another`);
           return Option.none();
         }
-        return Option.some({ kind: "task", id: "task", title: maybeTitle, line: node.line, source: maybeSource });
+        const id = taskEventIdOf({ element: node.id, taskStartEvents });
+        const maybeIdProblem = taskStartEvents > 1 ? eventIdProblem(id) : Option.none();
+        if (Option.isSome(maybeIdProblem)) {
+          report(node, `with more than one task start event, each task event takes its element's id, and this one can't: ${maybeIdProblem.value}`);
+          return Option.none();
+        }
+        return Option.some({ kind: "task", id, title: maybeTitle, line: node.line, source: maybeSource });
       }
       case "change": {
         if (Option.isNone(node.field)) {
@@ -461,7 +471,19 @@ export const validateWorkflowDiagram = (input: {
         const event = maybeEvent.value;
         const maybeDuplicate = Arr.findFirst(events, (other) => other.event.id === event.id);
         if (Option.isSome(maybeDuplicate)) {
-          report(node, `the start event ${maybeDuplicate.value.node.id} already starts a flow on the same event`);
+          const other = maybeDuplicate.value;
+          // A task event that took its element's id is the one to rename; every other event's id comes from its attributes.
+          const maybeRenamable = Arr.findFirst([{ event, node }, other], (each) => each.event.kind === "task" && taskStartEvents > 1);
+          if (Option.isNone(maybeRenamable)) {
+            report(node, `the start event ${other.node.id} already starts a flow on the same event`);
+            break;
+          }
+          const renamable = maybeRenamable.value.node;
+          const clashing = renamable === node ? other.node : node;
+          report(
+            renamable,
+            `the start event ${clashing.id} at line ${clashing.line} compiles to the event "${event.id}" too; with more than one task start event, each task event takes its element's id, so give this one another`,
+          );
           break;
         }
         events.push({ event, node });

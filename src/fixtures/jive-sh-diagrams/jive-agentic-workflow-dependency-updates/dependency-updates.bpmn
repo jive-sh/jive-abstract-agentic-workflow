@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Dependency updates workflow: Renovate opens a PR, invariants are checked before CI runs, CI failures invoke the
+     consumer migration agent and route through an explicit task-data Retry budget available? step/decision (with no
+     hardcoded platform retry limits), passing PRs merge under repository policy (escalating cleanly on conflict or
+     policy refusal), verify the release, and track downstream adoption. A step whose call the organization or a
+     connector refuses ends as refused and escalates, since a refusal doesn't change by itself. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:jive="https://jive.sh/schema/workflow/1"
+                  id="dependencyUpdatesDefinitions" targetNamespace="https://jive.sh/workflows">
+  <bpmn:message id="renovatePullRequestMessage" name="Renovate opens PR" />
+  <bpmn:process id="dependencyUpdates" name="Dependency updates" isExecutable="true" jive:export="dependencyUpdates" jive:module="./src/dependency-updates.ts">
+    <bpmn:documentation>Evaluates Renovate dependency update pull requests against repository invariants, runs CI, invokes a consumer migration agent on failure within an explicit task-level retry budget, merges passing updates under repository policy, verifies releases, and tracks downstream adoption.</bpmn:documentation>
+
+    <bpmn:startEvent id="renovateOpensPr" name="Renovate opens PR" jive:kind="task" jive:schema="dependencyUpdateTask" jive:resource="repository" jive:eventTypes="pull_request.opened pull_request.synchronize">
+      <bpmn:outgoing>toEvaluateDependencyChange</bpmn:outgoing>
+      <bpmn:messageEventDefinition messageRef="renovatePullRequestMessage" />
+    </bpmn:startEvent>
+
+    <bpmn:serviceTask id="evaluateDependencyChange" name="Evaluate dependency change" jive:kind="code" jive:export="evaluateDependencyChange">
+      <bpmn:incoming>toEvaluateDependencyChange</bpmn:incoming>
+      <bpmn:outgoing>fromEvaluateDependencyChange</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="violatesInvariant" name="Violates invariant?" jive:ends="evaluateDependencyChange">
+      <bpmn:incoming>fromEvaluateDependencyChange</bpmn:incoming>
+      <bpmn:outgoing>invariantViolated</bpmn:outgoing>
+      <bpmn:outgoing>invariantSatisfied</bpmn:outgoing>
+      <bpmn:outgoing>evaluationRefused</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:exclusiveGateway id="runCiJoin">
+      <bpmn:incoming>invariantSatisfied</bpmn:incoming>
+      <bpmn:incoming>retryAvailable</bpmn:incoming>
+      <bpmn:outgoing>toRunCi</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="runCi" name="Run CI" jive:kind="code" jive:export="runCi">
+      <bpmn:incoming>toRunCi</bpmn:incoming>
+      <bpmn:outgoing>fromRunCi</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="ciPassed" name="Passed?" jive:ends="runCi">
+      <bpmn:incoming>fromRunCi</bpmn:incoming>
+      <bpmn:outgoing>ciSucceeded</bpmn:outgoing>
+      <bpmn:outgoing>ciFailed</bpmn:outgoing>
+      <bpmn:outgoing>ciRefused</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:task id="migrateConsumer" name="Agent migrates consumer" jive:kind="agent" jive:export="migrateConsumer">
+      <bpmn:incoming>ciFailed</bpmn:incoming>
+      <bpmn:outgoing>fromMigrateConsumer</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:exclusiveGateway id="migrationOutcome" name="Migration attempt recorded?" jive:ends="migrateConsumer">
+      <bpmn:incoming>fromMigrateConsumer</bpmn:incoming>
+      <bpmn:outgoing>toCheckRetryBudget</bpmn:outgoing>
+      <bpmn:outgoing>migrationRefused</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="checkRetryBudget" name="Check retry budget" jive:kind="code" jive:export="checkRetryBudget">
+      <bpmn:incoming>toCheckRetryBudget</bpmn:incoming>
+      <bpmn:outgoing>fromCheckRetryBudget</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="retryBudgetAvailable" name="Retry budget available?" jive:ends="checkRetryBudget">
+      <bpmn:incoming>fromCheckRetryBudget</bpmn:incoming>
+      <bpmn:outgoing>retryAvailable</bpmn:outgoing>
+      <bpmn:outgoing>retryExhausted</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:exclusiveGateway id="escalateJoin">
+      <bpmn:incoming>invariantViolated</bpmn:incoming>
+      <bpmn:incoming>evaluationRefused</bpmn:incoming>
+      <bpmn:incoming>ciRefused</bpmn:incoming>
+      <bpmn:incoming>migrationRefused</bpmn:incoming>
+      <bpmn:incoming>retryExhausted</bpmn:incoming>
+      <bpmn:incoming>mergeConflict</bpmn:incoming>
+      <bpmn:incoming>mergeNotMergeable</bpmn:incoming>
+      <bpmn:incoming>mergeRefused</bpmn:incoming>
+      <bpmn:incoming>releaseRefused</bpmn:incoming>
+      <bpmn:incoming>adoptionRefused</bpmn:incoming>
+      <bpmn:outgoing>toExplainAndEscalate</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="explainAndEscalate" name="Explain and escalate to Alex" jive:kind="code" jive:export="explainAndEscalate">
+      <bpmn:incoming>toExplainAndEscalate</bpmn:incoming>
+      <bpmn:outgoing>toEscalated</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="mergeUnderPolicy" name="Merge under repository policy" jive:kind="code" jive:export="mergeUnderPolicy">
+      <bpmn:incoming>ciSucceeded</bpmn:incoming>
+      <bpmn:outgoing>fromMergeUnderPolicy</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="mergeOutcome" name="Merged under policy?" jive:ends="mergeUnderPolicy">
+      <bpmn:incoming>fromMergeUnderPolicy</bpmn:incoming>
+      <bpmn:outgoing>toVerifyRelease</bpmn:outgoing>
+      <bpmn:outgoing>mergeConflict</bpmn:outgoing>
+      <bpmn:outgoing>mergeNotMergeable</bpmn:outgoing>
+      <bpmn:outgoing>mergeRefused</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="verifyRelease" name="Verify release" jive:kind="code" jive:export="verifyRelease">
+      <bpmn:incoming>toVerifyRelease</bpmn:incoming>
+      <bpmn:outgoing>fromVerifyRelease</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="releaseOutcome" name="Release verified?" jive:ends="verifyRelease">
+      <bpmn:incoming>fromVerifyRelease</bpmn:incoming>
+      <bpmn:outgoing>toTrackDownstreamAdoption</bpmn:outgoing>
+      <bpmn:outgoing>releaseRefused</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:serviceTask id="trackDownstreamAdoption" name="Track downstream adoption" jive:kind="code" jive:export="trackDownstreamAdoption">
+      <bpmn:incoming>toTrackDownstreamAdoption</bpmn:incoming>
+      <bpmn:outgoing>fromTrackDownstreamAdoption</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="adoptionOutcome" name="Adoption tracked?" jive:ends="trackDownstreamAdoption">
+      <bpmn:incoming>fromTrackDownstreamAdoption</bpmn:incoming>
+      <bpmn:outgoing>toAdopted</bpmn:outgoing>
+      <bpmn:outgoing>adoptionRefused</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <bpmn:endEvent id="endEscalated" name="escalated" jive:end="escalated">
+      <bpmn:incoming>toEscalated</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:endEvent id="endAdopted" name="adopted" jive:end="adopted">
+      <bpmn:incoming>toAdopted</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <bpmn:sequenceFlow id="toEvaluateDependencyChange" sourceRef="renovateOpensPr" targetRef="evaluateDependencyChange" />
+    <bpmn:sequenceFlow id="fromEvaluateDependencyChange" sourceRef="evaluateDependencyChange" targetRef="violatesInvariant" />
+    <bpmn:sequenceFlow id="invariantViolated" name="violatesInvariant" sourceRef="violatesInvariant" targetRef="escalateJoin" jive:guard="Yes" />
+    <bpmn:sequenceFlow id="invariantSatisfied" name="invariantSatisfied" sourceRef="violatesInvariant" targetRef="runCiJoin" jive:guard="No" />
+    <bpmn:sequenceFlow id="evaluationRefused" name="refused" sourceRef="violatesInvariant" targetRef="escalateJoin" jive:guard="Refused" />
+
+    <bpmn:sequenceFlow id="toRunCi" sourceRef="runCiJoin" targetRef="runCi" />
+    <bpmn:sequenceFlow id="fromRunCi" sourceRef="runCi" targetRef="ciPassed" />
+    <bpmn:sequenceFlow id="ciSucceeded" name="passed" sourceRef="ciPassed" targetRef="mergeUnderPolicy" jive:guard="Yes" />
+    <bpmn:sequenceFlow id="ciFailed" name="failed" sourceRef="ciPassed" targetRef="migrateConsumer" jive:guard="No" />
+    <bpmn:sequenceFlow id="ciRefused" name="refused" sourceRef="ciPassed" targetRef="escalateJoin" jive:guard="Refused" />
+
+    <bpmn:sequenceFlow id="fromMigrateConsumer" sourceRef="migrateConsumer" targetRef="migrationOutcome" />
+    <bpmn:sequenceFlow id="toCheckRetryBudget" name="migrated" sourceRef="migrationOutcome" targetRef="checkRetryBudget" jive:guard="Migration attempt recorded" />
+    <bpmn:sequenceFlow id="migrationRefused" name="refused" sourceRef="migrationOutcome" targetRef="escalateJoin" jive:guard="Refused" />
+    <bpmn:sequenceFlow id="fromCheckRetryBudget" sourceRef="checkRetryBudget" targetRef="retryBudgetAvailable" />
+    <bpmn:sequenceFlow id="retryAvailable" name="available" sourceRef="retryBudgetAvailable" targetRef="runCiJoin" jive:guard="Yes" />
+    <bpmn:sequenceFlow id="retryExhausted" name="exhausted" sourceRef="retryBudgetAvailable" targetRef="escalateJoin" jive:guard="No" />
+
+    <bpmn:sequenceFlow id="toExplainAndEscalate" sourceRef="escalateJoin" targetRef="explainAndEscalate" />
+    <bpmn:sequenceFlow id="toEscalated" sourceRef="explainAndEscalate" targetRef="endEscalated" jive:guard="Escalated to Alex" />
+
+    <bpmn:sequenceFlow id="fromMergeUnderPolicy" sourceRef="mergeUnderPolicy" targetRef="mergeOutcome" />
+    <bpmn:sequenceFlow id="toVerifyRelease" name="merged" sourceRef="mergeOutcome" targetRef="verifyRelease" jive:guard="Merged under policy" />
+    <bpmn:sequenceFlow id="mergeConflict" name="conflict" sourceRef="mergeOutcome" targetRef="escalateJoin" jive:guard="Merge conflict or head moved" />
+    <bpmn:sequenceFlow id="mergeNotMergeable" name="notMergeable" sourceRef="mergeOutcome" targetRef="escalateJoin" jive:guard="Not mergeable under policy" />
+    <bpmn:sequenceFlow id="mergeRefused" name="refused" sourceRef="mergeOutcome" targetRef="escalateJoin" jive:guard="Refused" />
+
+    <bpmn:sequenceFlow id="fromVerifyRelease" sourceRef="verifyRelease" targetRef="releaseOutcome" />
+    <bpmn:sequenceFlow id="toTrackDownstreamAdoption" name="verified" sourceRef="releaseOutcome" targetRef="trackDownstreamAdoption" jive:guard="Release verified" />
+    <bpmn:sequenceFlow id="releaseRefused" name="refused" sourceRef="releaseOutcome" targetRef="escalateJoin" jive:guard="Refused" />
+    <bpmn:sequenceFlow id="fromTrackDownstreamAdoption" sourceRef="trackDownstreamAdoption" targetRef="adoptionOutcome" />
+    <bpmn:sequenceFlow id="toAdopted" name="adopted" sourceRef="adoptionOutcome" targetRef="endAdopted" jive:guard="Downstream adoption tracked" />
+    <bpmn:sequenceFlow id="adoptionRefused" name="refused" sourceRef="adoptionOutcome" targetRef="escalateJoin" jive:guard="Refused" />
+  </bpmn:process>
+</bpmn:definitions>

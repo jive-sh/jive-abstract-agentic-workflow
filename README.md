@@ -146,7 +146,7 @@ code by an exported name in a `jive:` attribute, never by its name or label:
 | What | BPMN element | `jive` attributes |
 | --- | --- | --- |
 | The workflow | `bpmn:process` | `jive:export` names the workflow settings. `jive:module` gives the module path from the package root. The workflow ID is the export name. The compiler removes indentation from each line of `bpmn:documentation` and uses the text as the workflow description. |
-| A task arrives | message start event | `jive:kind="task"`, `jive:schema`: the task schema `src/index.ts` exports, which must be the one the settings use |
+| A task arrives | message start event | `jive:kind="task"`, `jive:schema`: the task schema `src/index.ts` exports, which must be the one the settings use. A diagram may have several (0.17.0), each with its own `jive:resource` and `jive:eventTypes`: the event of a diagram's only task start event is `task`, and with several, each one's event takes its element's `id` |
 | A field of the task changes | conditional start event | `jive:kind="change"`, `jive:field`; with `jive:resumes="<end state>"`, the change moves the task's flows waiting at that end state back onto the event's line |
 | A timer | timer start event with a `timeCycle` such as `R/P1D`, `R/PT6H`, `R/PT30M`, `R/PT30S` or `R/P1W`; each tick creates one turn task, from the object `jive:turn` names, else from the task schema's defaults | `jive:kind="timer"`; with `jive:turn` (0.6.0), an object `src/index.ts` exports holding the turn task's fields as stored, so a workflow whose other events bring tasks with required fields keeps them required. It must decode through the task schema with no field the schema lacks. |
 | A request | signal start event | `jive:kind="request"` |
@@ -179,6 +179,12 @@ An outcome declared as a string can take its label from `jive:guard` on that flo
 calls `Workflow.withOutcomeLabels(checkReply, { ok: "Approved", again: "Revise the draft" })`.
 The line still routes by `again` and keeps its retry limit. Use either an inline label or a guard for each ID.
 For a parallel call, the guard on its sole outgoing flow labels `ended`.
+
+A workflow that starts tasks from several resources has a task start event for each, and each event is named by its
+element's `id`: an organization attaches a mapper to each with `Workflow.withEventMapper(workflow, "<id>", mapper)`, and
+`deliverResourceEvent` names the event it starts a task at. `@jive-sh/workflow-platform` 7.2.0 still starts some tasks at a
+fixed event: `createTask` without an `event` takes the first task event in the diagram, and the organization's comment
+and feedback tasks start at `task`, so a workflow that answers diagram comments gives that start event the `id` `task`.
 
 ## Activity diagrams
 
@@ -217,6 +223,10 @@ every problem in every diagram is reported at once:
   step's end states, is the end state the flow itself leaves on, or names an end state whose own flow has a limit too;
 - an end event naming an end state the settings don't declare;
 - a step that appears twice, or that nothing leads to;
+- with several task start events (0.17.0), one whose element `id` is the event another start event compiles to (`request`,
+  `list`, `change.<field>` or `timer.<count>.<unit>`), is longer than the 194 characters a comment on the event can name, or
+  is `__proto__`, which the platform can't keep as an event;
+- two elements with one `id`, at the second (0.17.0; moddle's message used to name neither);
 - two diagrams whose processes name one `jive:export`, which names the generated file (0.9.0; the second used to overwrite
   the first without a word);
 - an element without an `id`, and a flow that starts at or leads to something outside the workflow's flow, such as an

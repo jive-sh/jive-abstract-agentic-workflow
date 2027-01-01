@@ -23,6 +23,7 @@ export interface EventSource {
   readonly eventTypes: readonly string[];
 }
 
+/** A task event's id is `task`, or its start event's element id when the diagram has several (`taskEventIdOf`); a request event's is always `request`. */
 export type WorkflowEvent = { readonly title: Option.Option<string> } & (
   | { readonly kind: "task" | "request"; readonly id: string; readonly line: number; readonly source: Option.Option<EventSource> }
   | { readonly kind: "change"; readonly id: string; readonly field: string; readonly resumes: Option.Option<string>; readonly line: number }

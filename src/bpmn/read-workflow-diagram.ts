@@ -98,6 +98,10 @@ const lineOfId = (input: { readonly source: string; readonly id: string }): numb
 /** The line moddle's message names, which it counts from 0. */
 const lineInMessage = (message: string): Option.Option<number> => Option.map(Str.match(/(?<=line: )\d+/)(message), ([line]) => Number(line) + 1);
 
+/** The id a second element has, which moddle reports only as unparsable content, naming the id on a later line of its message. */
+const duplicateIdInMessage = (message: string): Option.Option<string> =>
+  Option.map(Str.match(/(?<=nested error: duplicate ID <)[^>]+(?=>)/)(message), ([id]) => id);
+
 const firstLine = (text: string): string => Arr.headNonEmpty(Str.split(text, "\n"));
 
 const documentationOf = (element: ModdleElement): Option.Option<string> =>
@@ -189,9 +193,14 @@ export const readWorkflowDiagram = Effect.fn("readWorkflowDiagram")(function* (i
   const report = (diagnostic: Omit<Diagnostic, "file">) => diagnostics.push({ file: input.file, ...diagnostic });
   const empty: WorkflowDiagram = { file: input.file, process: Option.none(), nodes: [], flows: [] };
 
-  /** Reports a message of moddle's, at the line it names. */
-  const reportMessage = (message: string) =>
-    report({ ...WHOLE_FILE, line: Option.getOrElse(lineInMessage(message), () => WHOLE_FILE.line), message: firstLine(message) });
+  /** Reports a message of moddle's, at the line it names, and at the element it names when that is a second element with one id. */
+  const reportMessage = (message: string) => {
+    const line = Option.getOrElse(lineInMessage(message), () => WHOLE_FILE.line);
+    return Option.match(duplicateIdInMessage(message), {
+      onNone: () => report({ ...WHOLE_FILE, line, message: firstLine(message) }),
+      onSome: (id) => report({ line, element: id, message: `another element already has the id ${id}; each element's id is its own` }),
+    });
+  };
 
   const parsed = yield* pipe(
     Effect.tryPromise({

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Option, Result, Schema } from "effect";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readWorkflowDiagram } from "../bpmn/read-workflow-diagram";
 import { decodeExportedValue, type PackageDefinitions } from "../definitions/definitions";
@@ -10,7 +10,8 @@ import * as fixtureFullByteCheck from "../fixtures/decomp-workflows/src/full-byt
 import * as fixtureIndex from "../fixtures/decomp-workflows/src/index";
 import * as fixtureMatchAFunction from "../fixtures/decomp-workflows/src/match-a-function";
 import { emitWorkflowDefinition } from "../emit-workflow-definition";
-import type { WorkflowGraph } from "./graph";
+import type { WorkflowEvent, WorkflowGraph } from "./graph";
+import { TASK_EVENT_ID, taskEventIdOf } from "./task-event-id";
 import { validateWorkflowDiagram } from "./validate-workflow-diagram";
 
 const exportsOf = (namespace: object) => new Map(Object.entries(namespace).map(([name, value]) => [name, decodeExportedValue(value)]));
@@ -902,5 +903,129 @@ describe("a workflow's resources", () => {
     { name: "an empty type", resource: { provider: "git-host", type: "" } },
   ])("refuse a declaration with $name", async ({ resource }) => {
     expect(await problemsWith({ inSettings: { resources: { source: resource } }, inStep: {} })).not.toEqual([]);
+  });
+});
+
+describe("several task start events", () => {
+  /** The graph a diagram compiles to, failing the test on any problem. */
+  const graphOf = async (source: string) => {
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "match-a-function.bpmn", source }));
+    expect(read.diagnostics).toEqual([]);
+    return Result.getOrThrow(validateWorkflowDiagram({ diagram: read.diagram, definitions }));
+  };
+  const lineOf = (source: string, text: string) => source.split("\n").findIndex((each) => each.includes(text)) + 1;
+  const sourceOf = (event: WorkflowEvent) =>
+    event.kind === "task" || event.kind === "request"
+      ? Option.match(event.source, { onNone: () => "none", onSome: ({ resource, eventTypes }) => `${resource}: ${eventTypes.join(" ")}` })
+      : "none";
+
+  /** Match a function with a second task start event, on a repository's pushes, and its first on a document's comments. */
+  const TWO_TASK_EVENTS = edited({
+    source: matchAFunctionWith(
+      "  </bpmn:process>",
+      [
+        '    <bpmn:startEvent id="functionPushed" name="a function is pushed" jive:kind="task" jive:schema="functionTask" jive:resource="repository" jive:eventTypes="push">',
+        '      <bpmn:messageEventDefinition messageRef="functionTask" />',
+        "    </bpmn:startEvent>",
+        '    <bpmn:sequenceFlow id="fromPush" sourceRef="functionPushed" targetRef="backInLine" />',
+        "  </bpmn:process>",
+      ].join("\n"),
+    ),
+    from: 'jive:schema="functionTask">',
+    to: 'jive:schema="functionTask" jive:resource="document" jive:eventTypes="document.comment">',
+  });
+
+  /** Decompile game with a second task start event whose element id is `id`. */
+  const programPushedAs = (id: string) =>
+    decompileGameWith(
+      "  </bpmn:process>",
+      [
+        `    <bpmn:startEvent id="${id}" name="a program is pushed" jive:kind="task" jive:schema="programTask" jive:resource="repository" jive:eventTypes="push">`,
+        '      <bpmn:messageEventDefinition messageRef="programTask" />',
+        "    </bpmn:startEvent>",
+        `    <bpmn:sequenceFlow id="fromPush" sourceRef="${id}" targetRef="findFunctions" />`,
+        "  </bpmn:process>",
+      ].join("\n"),
+    );
+
+  test("keep the event id task when a diagram has one", async () => {
+    expect((await graphOf(MATCH_A_FUNCTION)).events.map((event) => event.id)).toEqual(["task"]);
+    expect((await graphOf(DECOMPILE_GAME)).events.map((event) => event.id)).toEqual(["task", "change.builtFunctions", "change.matchedFunctions", "request"]);
+  });
+
+  test("each compile to their element's id, with their own line, resource and event types", async () => {
+    const graph = await graphOf(TWO_TASK_EVENTS);
+    expect(graph.events.map((event) => ({ id: event.id, kind: event.kind, line: event.line, source: sourceOf(event) }))).toEqual([
+      { id: "functionArrives", kind: "task", line: lineOf(TWO_TASK_EVENTS, 'id="functionArrives"'), source: "document: document.comment" },
+      { id: "functionPushed", kind: "task", line: lineOf(TWO_TASK_EVENTS, 'id="functionPushed"'), source: "repository: push" },
+    ]);
+    const fromEvents = graph.lines.filter((line) => line.from._tag === "Event");
+    expect(fromEvents.map(({ from, to }) => ({ from, to }))).toEqual([
+      { from: { _tag: "Event", event: "functionArrives" }, to: { _tag: "Step", step: "decompile" } },
+      { from: { _tag: "Event", event: "functionPushed" }, to: { _tag: "Step", step: "decompile" } },
+    ]);
+    const emitted = definitionOf(graph);
+    expect(emitted).toContain(
+      '    "functionArrives": { ...Workflow.EVENT_DEFAULTS, kind: "task", maybeTitle: Option.some("a function arrives"), maybeSource: Option.some({"resource":"document","eventTypes":["document.comment"]}) },',
+    );
+    expect(emitted).toContain(
+      '    "functionPushed": { ...Workflow.EVENT_DEFAULTS, kind: "task", maybeTitle: Option.some("a function is pushed"), maybeSource: Option.some({"resource":"repository","eventTypes":["push"]}) },',
+    );
+    expect(emitted).toContain('{ ...Workflow.LINE_DEFAULTS, from: { event: "functionPushed" }, to: { step: "decompile" } }');
+    expect(emitted).not.toContain('"task":');
+  });
+
+  const LONG_ID = "f".repeat(195);
+  test.each([
+    {
+      name: "an id another event compiles to",
+      source: programPushedAs("request"),
+      problem: `request: the start event onRequest at line ${lineOf(DECOMPILE_GAME, 'id="onRequest"')} compiles to the event "request" too; with more than one task start event, each task event takes its element's id, so give this one another`,
+    },
+    {
+      name: "an id longer than a comment on it can name",
+      source: programPushedAs(LONG_ID),
+      problem: `${LONG_ID}: with more than one task start event, each task event takes its element's id, and this one can't: a comment on the event names it by its id, which is at most 194 characters`,
+    },
+    {
+      name: "the id __proto__",
+      source: programPushedAs("__proto__"),
+      problem:
+        "__proto__: with more than one task start event, each task event takes its element's id, and this one can't: the platform keeps events in objects keyed by id, where __proto__ is no key",
+    },
+  ])("fail on $name, naming the element", async ({ source, problem }) => {
+    expect(await problemsOf(source)).toEqual([problem]);
+  });
+
+  test("fail on two with one element id, naming it", async () => {
+    expect(await problemsOf(programPushedAs("programArrives"))).toContainEqual(
+      expect.stringContaining("programArrives: another element already has the id programArrives; each element's id is its own"),
+    );
+  });
+
+  /**
+   * Every diagram of jive-sh's workflow packages, copied from each package's main on 2027-01-01: comment-answering at
+   * ebffcfb, compute-check at bb43f72, command-doc-maintenance at d16562a, dependency-updates at 85a9127 and
+   * skill-refinement at b8eb4cf.
+   */
+  const JIVE_SH_DIAGRAMS = join(import.meta.dir, "../fixtures/jive-sh-diagrams");
+  const jiveShDiagrams = readdirSync(JIVE_SH_DIAGRAMS).flatMap((packageName) =>
+    readdirSync(join(JIVE_SH_DIAGRAMS, packageName)).map((file) => ({
+      name: `${packageName}/${file}`,
+      packageName,
+      source: readFileSync(join(JIVE_SH_DIAGRAMS, packageName, file), "utf8"),
+    })),
+  );
+
+  test("cover the diagrams of all five of jive-sh's workflow packages", () => {
+    expect(new Set(jiveShDiagrams.map(({ packageName }) => packageName)).size).toBe(5);
+  });
+
+  test.each(jiveShDiagrams)("leave $name's task event at the id task, so its graph is what it compiled to before", async ({ source }) => {
+    const read = await Effect.runPromise(readWorkflowDiagram({ file: "diagram.bpmn", source }));
+    expect(read.diagnostics).toEqual([]);
+    const taskStartEvents = read.diagram.nodes.filter((node) => node._tag === "StartEvent" && Option.contains(node.kind, "task"));
+    expect(taskStartEvents.length).toBeLessThanOrEqual(1);
+    for (const node of taskStartEvents) expect(taskEventIdOf({ element: node.id, taskStartEvents: taskStartEvents.length })).toBe(TASK_EVENT_ID);
   });
 });
